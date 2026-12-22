@@ -1,0 +1,44 @@
+# ================= 依赖 =================
+node_modules/
+
+# ================= 构建产物 =================
+dist/
+*.tsbuildinfo
+.vite/
+
+# ================= 生成的数据（体积大，不入库） =================
+# 地名搜索索引（npm run build:index，约 100MB）
+data/geodata/
+# 本地矢量底图分块（npm run build:osmbase，约 8.6 万文件 / 3GB）
+data/osmbase/
+# 原始 OSM PBF（自行提供，china-261219.osm.pbf 约 1.6GB）
+osm/
+# 底图构建过程中可能落下的临时 SQLite 文件
+*.db
+*.db-wal
+*.db-shm
+
+# ================= 本机项目存档 =================
+# data/projects/ 下的项目文件属于本机数据，不入库
+data/projects/*.json
+
+# ================= 本机调试 / 临时验证产物 =================
+# 临时验证脚本（以 _ 开头）与截图
+scripts/_*.ts
+scripts/_*.mjs
+/*.png
+/*.jpg
+*.log
+*.tmp
+*.bak
+
+# ================= 系统 / 编辑器杂项 =================
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/
+*.iml
+
+# 会话 / 工具本地状态
+.workbuddy/
