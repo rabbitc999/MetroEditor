@@ -28,20 +28,20 @@
 
 双击 `release/win/MetroEditor.exe`，或运行 `run.bat`（首次会自动构建）。软件是纯应用窗口，退出时会自动结束内置服务；未保存时关闭会先问一句要不要保存。
 
-第一次使用：顶栏「导入」选一份 MetroAndroid 格式的 JSON（例如 `北京地铁.json`），就能在侧栏「线路编辑」里改；也可以直接建站、画线，从零开始画一座城市。
+第一次使用时，顶栏「导入」选一份 MetroAndroid 格式的 JSON（例如 `北京地铁.json`），就能在侧栏「线路编辑」里改；也可以直接建站、画线，从零开始画一座城市。
 
 ### 自己构建 / 开发
 
-前置：Node.js 18+（建议 20+）。装好之后运行 exe 本身不需要 Node。
+前置需要 Node.js 18+（建议 20+）。装好之后运行 exe 本身不需要 Node。
 
 ```bash
 npm install
 npm run package:exe   # 生成 release/win/MetroEditor.exe
 ```
 
-开发时想开窗口热调：`npm run desktop`；想在浏览器里调：`npm run dev`，打开 <http://localhost:5173/>。
+开发时想开窗口热调就运行 `npm run desktop`；想在浏览器里调就运行 `npm run dev`，然后打开 <http://localhost:5173/>。
 
-可选：地名搜索索引已经随 exe 打包；浏览器模式如需自己生成，运行 `npm run build:index`（一次性，几分钟）。
+地名搜索索引已经随 exe 打包（可选）；浏览器模式如需自己生成，运行 `npm run build:index`（一次性，几分钟）。
 
 ## 常用操作
 
