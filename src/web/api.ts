@@ -77,23 +77,4 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(project),
     }),
-
-  osmbaseStatus: () =>
-    json<{
-      available: boolean;
-      osmFile: string | null;
-      osmbaseDir: string;
-      meta: { grid: number; tiles: number; ways: number } | null;
-      tileCount: number;
-    }>('/api/osmbase'),
-
-  osmbaseTiles: (bbox: [number, number, number, number], maxTiles = 600) =>
-    json<{
-      type: 'FeatureCollection';
-      features: unknown[];
-      truncated: boolean;
-      tilesLoaded: number;
-    }>(
-      `/api/osmbase/tiles?bbox=${bbox.map((n) => n.toFixed(6)).join(',')}&maxTiles=${maxTiles}`,
-    ),
 };

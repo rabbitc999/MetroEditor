@@ -3,7 +3,7 @@
 本地优先的 Web 地铁线网编辑器：建站、画线、调轨道曲线、设交路与贯通、管理「现在 / 未来」两种线网形态，并把结果导出为 MetroEditor / MetroAndroid 兼容的地图 JSON。
 
 - 纯 TypeScript 单一工程：浏览器端编辑器与 Node.js 服务共用 `src/shared/` 的类型、导入导出与路线规划
-- 项目、地名索引、底图数据都留在本机 `data/`；底图优先本地矢量（OSM 路网 / 水系 / 铁路），无本地数据时才用 OSM 官方瓦片
+- 项目、地名索引都留在本机 `data/`；底图直接用 OSM 官方云端瓦片（标准）/ CARTO（深色）
 - 可直接导入 [MetroAndroid](https://github.com/rabbitc999/MetroAndroid) 内置的 16 城数据接着改，也能把改好的项目导出回兼容 JSON
 
 ## 能做什么
@@ -17,7 +17,8 @@
 - **票价体系**：里程阶梯、线性延伸、换乘优惠、特殊线路（一口价 / 区间价）、多票制（地铁 / 市郊 / 有轨 / 国铁）、封顶价，全部可编辑
 - **导航测试**：顶栏「导航」输入起终点，按最快 / 最少换乘 / 最短距离 / 最低票价规划，只显示分段路线（站链、换乘、里程、耗时）与票价明细，不在地图上绘制
 - **地名定位**：顶栏搜索框输入地名 / 地址落到坐标并一键建站；点地图可反查附近居民地与 POI
-- **本地优先底图**：标准 / 深色两套；本地矢量底图优先（无网络更快），缩小后站名标签自动避让隐藏
+- **线网简图预览**：顶栏「简图」把当前线网按常见地铁图的八方向自动排版（线路只走水平 / 竖直 / 45°，站距近似均匀、换乘站突出），支持滚轮缩放、拖动平移、站名开关与一键全图（排版算法移植自 city-and-metro）
+- **云瓦片底图**：标准 / 深色两套，直接加载 OSM 官方云端瓦片 / CARTO 深色瓦片；缩小后站名标签自动避让隐藏
 - **导入 / 保存 / 导出**：顶栏「导入」直接选本地 JSON；项目存到 `data/projects/`，可随时打开、删除；「导出」生成兼容 JSON
 
 ## 快速开始
@@ -31,15 +32,18 @@ npm install
 # 2) 可选：生成地名搜索索引（一次性，约几分钟）。不做也能编辑，只是搜不到地名
 npm run build:index
 
-# 3) 可选：生成全国本地矢量底图（一次性，约 10 分钟）。不做则回退 OSM 官方瓦片
+# 3)（可选，不用底图）生成本地矢量底图数据；当前底图直接用云端瓦片，不再需要这一步
 npm run build:osmbase -- ./osm/china-261219.osm.pbf ./data/osmbase
 
 # 4) 构建前端并启动
 npm run serve        # = npm run build && tsx src/server/index.ts
 # 也可以双击 run.bat，或执行 ./run.sh
+
+# 开发模式（热更新）：同时启动 API(8787) 与 Vite(5173)，改代码即时生效
+npm run dev          # 打开 http://localhost:5173/
 ```
 
-启动后浏览器打开 <http://127.0.0.1:8787>。
+启动后浏览器打开 <http://127.0.0.1:8787>（开发模式用 <http://localhost:5173>）。
 
 **第一次用**：顶栏「导入」选一个 MetroAndroid 格式的 JSON（例如 MetroAndroid 的 `app/src/main/assets/map/北京地铁.json`）→ 选中站点 / 线路后在右侧面板编辑；也可以直接「建站」「画线」从零画。
 
@@ -69,11 +73,11 @@ npx tsx scripts/test-planner.ts
 ```
 data/projects/   保存的项目（*.json）
 data/geodata/    地名搜索索引（npm run build:index 生成）
-data/osmbase/    本地矢量底图分块（npm run build:osmbase 生成）
+data/osmbase/    本地矢量底图分块（可选，当前底图已改用云端瓦片，不参与渲染）
 osm/             本地 OSM PBF 原始文件
 ```
 
-联网只发生在：底图在本地无数据、或缩放到全国范围（zoom < 11）时请求 OSM 官方瓦片。其余（编辑、搜索、项目、规划）都在本机完成。
+联网只发生在：底图（直接请求 OSM 官方 / CARTO 云端瓦片）。其余（编辑、搜索、项目、规划）都在本机完成。
 
 服务参数（均可省略）：`--port 8787`、`--index <path>`、`--metro-data <dir>`、`--dist <dir>`、`--projects <dir>`、`--osm <dir>`、`--osmbase <dir>`；也可用环境变量 `GEO_INDEX`、`METRO_DATA_DIR`、`OSM_DIR`、`OSMBASE_DIR` 覆盖。
 

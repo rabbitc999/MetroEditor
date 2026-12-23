@@ -370,3 +370,16 @@ kbd {
   border-radius: 4px !important; box-shadow: none !important; font-size: 11px; color: #333;
   font-weight: 600; padding: 1px 5px;
 }
+
+/* ---------- 线网简图预览 ---------- */
+.sch-overlay { position: fixed; inset: 0; z-index: 2600; display: flex; flex-direction: column; background: #fbfcfe; }
+.sch-bar {
+  display: flex; align-items: center; gap: 10px; padding: 10px 14px; flex: none;
+  background: var(--surface-solid); border-bottom: 1px solid var(--line);
+}
+.sch-title { font-size: 15px; }
+.sch-spacer { flex: 1; }
+.sch-body { flex: 1; min-height: 0; overflow: hidden; }
+.sch-svg { width: 100%; height: 100%; display: block; cursor: grab; touch-action: none; user-select: none; }
+.sch-svg.dragging { cursor: grabbing; }
+.sch-label { font-family: var(--font); fill: #26303d; font-weight: 500; }

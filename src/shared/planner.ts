@@ -182,10 +182,25 @@ export function buildGraph(project: Project, future = false): Graph {
       linesAt.get(n)!.add(l.id);
     }
     const isLoop = l.is_loop === true || (ids.length > 2 && ids[0] === ids[ids.length - 1]);
-    for (let i = 0; i + 1 < ids.length; i++) {
-      if (ids[i] !== ids[i + 1]) addRide(ids[i], ids[i + 1], l.id);
+    const idSet = new Set(ids);
+    const segs = future && l.future_segments?.length ? l.future_segments : l.segments;
+    if (segs !== undefined) {
+      // 以区间台账为准：删中间站留下的缺口没有区间，不再连通
+      for (const sg of segs) {
+        if (sg.a !== sg.b && idSet.has(sg.a) && idSet.has(sg.b)) addRide(sg.a, sg.b, l.id);
+      }
+      if (isLoop && ids[0] !== ids[ids.length - 1]) {
+        const first = ids[0];
+        const last = ids[ids.length - 1];
+        const hasClose = segs.some((sg) => (sg.a === first && sg.b === last) || (sg.a === last && sg.b === first));
+        if (!hasClose) addRide(last, first, l.id);
+      }
+    } else {
+      for (let i = 0; i + 1 < ids.length; i++) {
+        if (ids[i] !== ids[i + 1]) addRide(ids[i], ids[i + 1], l.id);
+      }
+      if (isLoop && ids[0] !== ids[ids.length - 1]) addRide(ids[ids.length - 1], ids[0], l.id);
     }
-    if (isLoop && ids[0] !== ids[ids.length - 1]) addRide(ids[ids.length - 1], ids[0], l.id);
   }
 
   // 同站换乘边：该站所有线路两两相连（双向）

@@ -47,39 +47,7 @@ let tileLayer: L.TileLayer | null = null;
 let hoverLine: L.Polyline | null = null;
 let draggingControlPoint = false;
 
-// ---------- 本地矢量底图（有本地数据则默认优先）+ OSM 云瓦片（兜底）----------
-const basemapLayer = L.layerGroup(); // 本地路网/水系矢量层（置于最底层）
-let basemapRenderer: L.Renderer | null = null; // 持久化 canvas 渲染器，避免重复 addLayer 造成泄漏
-let localOsmAvailable = false;
-let localBaseStyle: 'osm' | 'dark' | 'none' = 'osm';
-let basemapFetchTimer: number | undefined;
-let basemapRequestSeq = 0;
-
-// 低于此缩放级别用云瓦片（避免全国视图加载海量矢量）
-const LOCAL_MIN_ZOOM = 11;
-
-const BASEMAP_PALETTES = {
-  osm: {
-    bg: '#f2efe9',
-    water: '#a6cbe8',
-    rail: '#b0b4ba',
-    motorway: '#f3a92f',
-    trunk: '#f7c05a',
-    primary: '#fce6a8',
-    secondary: '#ffffff',
-    tertiary: '#f7f7f7',
-  },
-  dark: {
-    bg: '#191b1f',
-    water: '#27405c',
-    rail: '#565c68',
-    motorway: '#d99a3d',
-    trunk: '#b98a4a',
-    primary: '#8a8f9c',
-    secondary: '#6a6f7c',
-    tertiary: '#494e58',
-  },
-} as const;
+// ---------- 云瓦片底图（OSM 官方标准 / CARTO 深色）----------
 
 const stationMarkers = new Map<string, L.Marker>();
 const stationLabelPrio = new Map<string, number>(); // 标签避让优先级：选中 0 / 换乘 1 / 普通 2
@@ -129,7 +97,6 @@ export function initMap(container: HTMLElement): void {
 
   setTileStyle('osm');
 
-  basemapLayer.addTo(map);
   stationLayer.addTo(map);
   lineLayer.addTo(map);
   transferShapeLayer.addTo(map);
@@ -139,7 +106,6 @@ export function initMap(container: HTMLElement): void {
   searchLayer.addTo(map);
 
   wireInteractions();
-  initLocalBasemap();
   updateStationLabelSize();
   map.on('zoomend', () => {
     updateStationLabelSize();
@@ -151,119 +117,24 @@ export function initMap(container: HTMLElement): void {
 
 export function setTileStyle(style: 'osm' | 'dark' | 'none'): void {
   (window as unknown as { __tileStyle: string }).__tileStyle = style;
-  localBaseStyle = style;
-  refreshBasemap();
-}
-
-/** 本地矢量底图优先：本地数据可用且缩放到城市级时用本地，否则用 OSM 云瓦片。 */
-function refreshBasemap(): void {
   if (!map) return;
-  const style = localBaseStyle;
-  const useLocal = localOsmAvailable && style !== 'none' && map.getZoom() >= LOCAL_MIN_ZOOM;
-  if (useLocal) {
-    if (tileLayer) {
-      map.removeLayer(tileLayer);
-      tileLayer = null;
-    }
-    map.getContainer().style.background = BASEMAP_PALETTES[style === 'dark' ? 'dark' : 'osm'].bg;
-    scheduleBasemapFetch();
-  } else {
-    ensureCloudTileLayer(style);
-    map.getContainer().style.background = '';
-    basemapLayer.clearLayers();
-  }
-}
-
-/** 保证 OSM 云瓦片层与目标样式一致（none 则移除）。 */
-function ensureCloudTileLayer(style: 'osm' | 'dark' | 'none'): void {
   if (tileLayer) {
-    const cur = (tileLayer as L.TileLayer & { __style?: string }).__style;
-    if (cur === style) return;
     map.removeLayer(tileLayer);
     tileLayer = null;
   }
-  if (style === 'none') return;
+  map.getContainer().style.background = '';
   if (style === 'osm') {
     tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap contributors',
     });
-  } else {
+  } else if (style === 'dark') {
     tileLayer = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
       maxZoom: 19,
       attribution: '&copy; OpenStreetMap &copy; CARTO',
     });
   }
-  (tileLayer as L.TileLayer & { __style?: string }).__style = style;
-  tileLayer.addTo(map);
-}
-
-/** 探测本地底图数据可用性，并监听视口变化按需拉取。 */
-async function initLocalBasemap(): Promise<void> {
-  try {
-    const st = await api.osmbaseStatus();
-    localOsmAvailable = st.available;
-  } catch {
-    localOsmAvailable = false;
-  }
-  refreshBasemap();
-  map.on('moveend', refreshBasemap);
-  map.on('zoomend', refreshBasemap);
-}
-
-function scheduleBasemapFetch(): void {
-  if (basemapFetchTimer) window.clearTimeout(basemapFetchTimer);
-  basemapFetchTimer = window.setTimeout(fetchAndRenderBasemap, 250);
-}
-
-async function fetchAndRenderBasemap(): Promise<void> {
-  if (!localOsmAvailable || localBaseStyle === 'none' || map.getZoom() < LOCAL_MIN_ZOOM) return;
-  const seq = ++basemapRequestSeq;
-  const b = map.getBounds();
-  const padLon = (b.getEast() - b.getWest()) * 0.35;
-  const padLat = (b.getNorth() - b.getSouth()) * 0.35;
-  const minLon = Math.max(-180, b.getWest() - padLon);
-  const minLat = Math.max(-90, b.getSouth() - padLat);
-  const maxLon = Math.min(180, b.getEast() + padLon);
-  const maxLat = Math.min(90, b.getNorth() + padLat);
-  try {
-    const fc = await api.osmbaseTiles([minLon, minLat, maxLon, maxLat]);
-    if (seq !== basemapRequestSeq) return; // 已被更新的请求取代
-    renderBasemapFeatures(fc.features);
-  } catch {
-    if (seq !== basemapRequestSeq) return;
-    // 本地底图读取失败：回退 OSM 云瓦片
-    localOsmAvailable = false;
-    ensureCloudTileLayer(localBaseStyle);
-    map.getContainer().style.background = '';
-    basemapLayer.clearLayers();
-  }
-}
-
-function basemapFeatureStyle(feat: { properties?: { kind?: string; cls?: string } }): L.PathOptions {
-  const props = feat.properties ?? {};
-  const kind = props.kind;
-  const cls = props.cls ?? '';
-  const pal = BASEMAP_PALETTES[localBaseStyle === 'dark' ? 'dark' : 'osm'];
-  if (kind === 'water') return { color: pal.water, weight: 2, opacity: 0.85 };
-  if (kind === 'rail') return { color: pal.rail, weight: 1.5, opacity: 0.9, dashArray: '7 3' };
-  if (cls.startsWith('motorway') || cls.startsWith('trunk')) return { color: pal.motorway, weight: 3, opacity: 0.95 };
-  if (cls.startsWith('primary')) return { color: pal.primary, weight: 2.5, opacity: 0.9 };
-  if (cls.startsWith('secondary')) return { color: pal.secondary, weight: 2, opacity: 0.9 };
-  return { color: pal.tertiary, weight: 1.5, opacity: 0.85 };
-}
-
-function renderBasemapFeatures(features: unknown[]): void {
-  if (!basemapRenderer) basemapRenderer = L.canvas({ padding: 0.5 });
-  basemapLayer.clearLayers();
-  const g = L.geoJSON({ type: 'FeatureCollection', features } as GeoJSON.FeatureCollection, {
-    interactive: false,
-    style: (feat) => ({
-      ...basemapFeatureStyle(feat as { properties?: { kind?: string; cls?: string } }),
-      renderer: basemapRenderer!,
-    }),
-  });
-  g.addTo(basemapLayer);
+  if (tileLayer) tileLayer.addTo(map);
 }
 
 export function flyTo(lat: number, lon: number, zoom?: number): void {
@@ -641,9 +512,10 @@ function renderLines(p: Project): void {
     };
     // 逐段渲染：支持曲线 + 地上地下区间样式 + 未来延伸段虚线
     // 改线/撤销线路在未来模式用未来方向段（future_segments），其余情况用主线段。
-    const segs = futureMode && l.future_segments?.length
+    // 注意 segments 存在但为空（删除中间站后区间断开）时按空段处理，不回退站序直连。
+    const segs = futureMode && l.future_segments && l.future_segments.length
       ? l.future_segments
-      : l.segments && l.segments.length
+      : l.segments !== undefined
         ? l.segments
         : null;
     if (segs) {
@@ -678,6 +550,8 @@ function lineLatLngs(l: Line, p: Project): L.LatLngExpression[] {
   const stationMap = new Map(p.stations.map((s) => [s.name, s]));
   const path = lineGeometry(l, stationMap);
   if (path.length >= 2) return path.map(lonLat);
+  // 有区间台账但为空（删中间站后断开）：不再按 station_ids 直连
+  if (l.segments !== undefined) return [];
   return l.station_ids
     .map((n) => {
       const s = p.stations.find((x) => x.name === n);

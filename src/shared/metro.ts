@@ -548,7 +548,10 @@ function lineEndpoints(l: Line): [string, string] {
 /** 由站 + 段生成渲染折线（segments 有控制点时用曲线采样，否则用 geometry / 站坐标直连）。 */
 export function lineGeometry(l: Line, stationMap: Map<string, Station>): [number, number][] {
   const segs = l.segments;
-  if (segs && segs.length) {
+  // 有区间台账（segments 已定义）时以 segments 为准：删中间站删空区间后应保持断开，
+  // 不再回落到旧 geometry 或按 station_ids 直连，避免把缺口两端重新连起来。
+  if (segs !== undefined) {
+    if (!segs.length) return [];
     const coordOf = (name: string): [number, number] => {
       const s = stationMap.get(name);
       if (!s) return [0, 0];
@@ -563,7 +566,7 @@ export function lineGeometry(l: Line, stationMap: Map<string, Station>): [number
       const slice = i === 0 ? curve : curve.slice(1);
       pts.push(...slice);
     }
-    if (pts.length >= 2) return pts;
+    return pts.length >= 2 ? pts : [];
   }
   if (l.geometry.length >= 2) return l.geometry;
   return l.station_ids.map((n) => {

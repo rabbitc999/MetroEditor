@@ -217,10 +217,16 @@ export function removeStation(name: string) {
   ensureHistory();
   const p = state.project;
   p.stations = p.stations.filter((s) => s.name !== name);
-  // 从所有线路里移除该站
+  // 从所有线路里移除该站：只删经过该站的相邻区间，不补连缺口（删中间站后线路在此断开）
   for (const l of p.lines) {
     l.station_ids = l.station_ids.filter((n) => n !== name);
-    l.segments = l.segments?.filter((sg) => sg.a !== name && sg.b !== name);
+    if (l.segments) l.segments = l.segments.filter((sg) => sg.a !== name && sg.b !== name);
+    if (l.future_segments) l.future_segments = l.future_segments.filter((sg) => sg.a !== name && sg.b !== name);
+    if (l.future_station_ids) l.future_station_ids = l.future_station_ids.filter((n) => n !== name);
+    if (l.future_stops) l.future_stops = l.future_stops.filter((n) => n !== name);
+    if (l.removed_stops) l.removed_stops = l.removed_stops.filter((n) => n !== name);
+    if (l.express_stops) l.express_stops = l.express_stops.filter((n) => n !== name);
+    if (l.pending) l.pending = l.pending.filter((n) => n !== name);
   }
   markDirty();
 }

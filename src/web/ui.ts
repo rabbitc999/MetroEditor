@@ -5,6 +5,7 @@ import type { LeafletMouseEvent } from 'leaflet';
 import { api } from './api';
 import { map, finishPendingLine, fitProject, flyTo, flyToStation, setTileStyle, showSearchResults, useSearchResult } from './map';
 import {
+  commitUndo,
   getState,
   markDirty,
   nextLineId,
@@ -41,6 +42,7 @@ import {
 } from '../shared/types';
 import { mergeLines, splitIndex, splitLineAt } from '../shared/lineOps';
 import { planRoute, type PlanRoute, type PlanWeight } from '../shared/planner';
+import { openSchematicPreview } from './schematicView';
 import { importMetro } from '../shared/metro';
 
 let searchHits: SearchHit[] = [];
@@ -70,6 +72,7 @@ export function buildSkeleton(): void {
         <button id="btn-future" class="btn sm" title="切换现在 / 未来模式">现在</button>
         <button id="btn-fare" class="btn sm" title="编辑票价体系">票价</button>
         <button id="btn-nav" class="btn sm" title="路线导航测试（不绘制地图，仅显示分段路线）">导航</button>
+        <button id="btn-schematic" class="btn sm" title="自动线网简图预览">简图</button>
         <button id="btn-import" class="btn sm" title="导入本地地铁 JSON">导入</button>
         <button id="btn-new" class="btn sm" title="新建项目">新建</button>
         <button id="btn-open" class="btn sm" title="打开已保存项目">打开</button>
@@ -159,6 +162,7 @@ export function initUI(): void {
   wireModal();
   wireStatusBar();
   wireBack();
+  wireBeforeUnload();
   refreshProjects();
   renderAll();
   subscribe(() => renderAll());
@@ -226,12 +230,32 @@ function renderProjectInfo(): void {
 
   const el = document.getElementById('project-info')!;
   el.innerHTML = `
-    <div class="kv"><span>城市</span><b>${esc(p.key_city || '未命名')}</b></div>
-    <div class="kv"><span>项目名</span><b>${esc(p.name || '-')}</b></div>
-    <div class="kv"><span>作者</span><b>${esc(p.author || '-')}</b></div>
-    <div class="kv"><span>版本</span><b>${esc(p.version || '-')}</b></div>
+    <div class="kv"><span>城市</span><b><input id="proj-city" type="text" value="${esc(p.key_city ?? '')}" placeholder="未命名" style="width:150px"></b></div>
+    <div class="kv"><span>项目名</span><b><input id="proj-name" type="text" value="${esc(p.name ?? '')}" placeholder="项目名" style="width:150px"></b></div>
+    <div class="kv"><span>作者</span><b><input id="proj-author" type="text" value="${esc(p.author ?? '')}" placeholder="作者" style="width:150px"></b></div>
+    <div class="kv"><span>版本</span><b><input id="proj-version" type="text" value="${esc(p.version ?? '')}" placeholder="V1.0" style="width:150px"></b></div>
     ${p.id ? `<div class="kv"><span>ID</span><b class="mono">${esc(p.id)}</b></div>` : ''}
   `;
+  const bindField = (id: string, key: 'key_city' | 'name' | 'author' | 'version'): void => {
+    const input = document.getElementById(id) as HTMLInputElement | null;
+    if (!input) return;
+    const commit = (): void => {
+      const cur = getState().project;
+      const v = input.value.trim();
+      if ((cur[key] ?? '') === v) return;
+      commitUndo();
+      cur[key] = v;
+      markDirty();
+    };
+    input.addEventListener('change', commit);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') input.blur();
+    });
+  };
+  bindField('proj-city', 'key_city');
+  bindField('proj-name', 'name');
+  bindField('proj-author', 'author');
+  bindField('proj-version', 'version');
 }
 
 function renderStationList(): void {
@@ -875,6 +899,10 @@ function wireTopbar(): void {
 
   document.getElementById('btn-fare')!.addEventListener('click', () => fareModal());
   document.getElementById('btn-nav')!.addEventListener('click', () => navModal());
+  document.getElementById('btn-schematic')!.addEventListener('click', () => {
+    const ok = openSchematicPreview(getState().project, getState().futureMode);
+    if (!ok) showToast('暂无可用线路生成简图');
+  });
 
   document.getElementById('btn-new')!.addEventListener('click', () => {
     const city = window.prompt('城市名称（如 深圳）：', '');
@@ -1686,6 +1714,15 @@ function wireModal(): void {
   document.getElementById('modal-close')!.addEventListener('click', closeModal);
   document.getElementById('modal')!.addEventListener('click', (e) => {
     if (e.target === document.getElementById('modal')) closeModal();
+  });
+}
+
+/** 页面退出（刷新 / 关闭标签）前：有未保存修改时让浏览器弹出「离开此页？」确认，用户可取消后先保存。 */
+function wireBeforeUnload(): void {
+  window.addEventListener('beforeunload', (e: BeforeUnloadEvent) => {
+    if (!getState().dirty) return;
+    e.preventDefault();
+    e.returnValue = '';
   });
 }
 

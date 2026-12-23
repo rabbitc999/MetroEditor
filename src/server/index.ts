@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { Geocoder } from './geocode';
 import { importMetro, exportMetro, type MetroRaw } from '../shared/metro';
 import * as projects from './projects';
-import { readOsmBase, queryTiles, type OsmBaseStatus } from './osmbase';
+import { readOsmBase, queryTiles, type OsmBaseStatus, type OsmDetail } from './osmbase';
 import type { Project } from '../shared/types';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -296,7 +296,9 @@ async function handleApi(
     const [minLon, minLat, maxLon, maxLat] = parts;
     if (minLon >= maxLon || minLat >= maxLat) return sendError(res, 400, 'bbox 无效');
     const maxTiles = Math.min(1000, Math.max(1, Number(q.get('maxTiles') ?? 400)));
-    return sendJson(res, 200, await queryTiles(cfg.osmbaseDir, minLon, minLat, maxLon, maxLat, maxTiles));
+    const detailRaw = q.get('detail');
+    const detail: OsmDetail = detailRaw === 'low' || detailRaw === 'mid' ? detailRaw : 'high';
+    return sendJson(res, 200, await queryTiles(cfg.osmbaseDir, minLon, minLat, maxLon, maxLat, maxTiles, detail));
   }
 
   const m = url.match(/^\/api\/projects\/([^/]+)$/);

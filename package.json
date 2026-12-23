@@ -6,7 +6,7 @@
   "description": "任意城市地铁线路编辑器（纯 TypeScript，无 Rust）",
   "license": "MIT",
   "scripts": {
-    "dev": "vite",
+    "dev": "tsx scripts/dev.ts",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
     "build:index": "tsx scripts/build-geoindex.ts",
