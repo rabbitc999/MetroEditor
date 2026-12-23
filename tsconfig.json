@@ -15,5 +15,6 @@
     "noUnusedParameters": false,
     "noFallthroughCasesInSwitch": true
   },
-  "include": ["src", "scripts", "vite.config.ts"]
+  "include": ["src", "scripts", "electron", "vite.config.ts"],
+  "exclude": ["src/desktop", "node_modules", "dist", "release"]
 }

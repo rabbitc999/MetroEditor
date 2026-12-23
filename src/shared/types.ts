@@ -1,4 +1,12 @@
 // 与后端 Rust 模型对应的类型定义。
+// 模块职责：集中声明项目数据模型（站点、线路、站间段、票价、换乘、搜索与项目元信息等）的 TypeScript 类型。
+// 使用层：src/shared 其它模块（metro / planner / lineOps / schematic）、src/web 编辑器与页面、src/desktop 渲染层。
+// 关键约定：
+//   - 字段命名保持 MetroAndroid / MetroEditor JSON 的 snake_case 口径，可选字段由 metro.ts 导入/导出时补齐默认值；
+//   - 坐标统一为 WGS84 经纬度 [lon, lat]（度），距离/里程单位为公里（km），时间单位为秒或分钟（以字段注释为准）；
+//   - 线路站序用 station_ids 表达，站间几何用 segments（可编辑台账）与 geometry（渲染缓存折线）表达。
+
+// ---------- 运营状态、无障碍与拥挤度 ----------
 
 /** 站点状态：pending 暂缓开通（过站不停）· deferred 暂缓开通 · closed 临时停运。 */
 export type StationStatus = 'pending' | 'deferred' | 'closed';
@@ -40,6 +48,9 @@ export interface CrowdRule {
   periods: CrowdPeriod[];
 }
 
+// ---------- 站点与线路 ----------
+
+/** 站点：项目中的唯一站点实体，经度归一化坐标见 platform_coords（换乘站各线可单独定位）。 */
 export interface Station {
   name: string;
   lon: number;
@@ -83,6 +94,7 @@ export interface Routing {
   stations: string[];
 }
 
+/** 线路：站序 + 区间几何 + 运营属性 + 未来模式差异站点/区间的完整描述。 */
 export interface Line {
   id: string;
   name: string;
@@ -143,7 +155,10 @@ export interface Line {
   fare_system?: string;
 }
 
+// ---------- 票价体系 ----------
+
 /** 分段票价。 */
+/** 里程落在 [rangeStart, rangeEnd) 公里区间时取 fare。 */
 export interface FareSegment {
   rangeStart: number;
   rangeEnd: number;
@@ -201,6 +216,9 @@ export interface Fare {
   mergeAcrossSystems?: boolean;
 }
 
+// ---------- 换乘 ----------
+
+/** 同站换乘：station 站内 from 线 → to 线，transfer_type 为换乘类型（如 HALL / STAIR / CHANNEL）。 */
 export interface Transfer {
   station: string;
   from: string;
@@ -208,6 +226,30 @@ export interface Transfer {
   transfer_type?: string;
 }
 
+/** 虚拟换乘的出行方式选项（步行 / 公交等） */
+export interface VirtualTransferMode {
+  mode: 'walk' | 'bus';
+  minutes: number;
+  label: string;
+  lines?: string[];
+}
+
+/** 异名站之间的虚拟换乘（出站换乘） */
+export interface VirtualTransfer {
+  station_a: string;
+  station_b: string;
+  /** 默认推荐方式耗时（分钟），向后兼容旧字段 */
+  time_minutes: number;
+  mode?: 'walk' | 'bus';
+  bus_lines?: string[];
+  modes?: VirtualTransferMode[];
+  security_check?: boolean;
+  is_future_removed?: boolean;
+  via_directions?: unknown;
+  note?: string;
+}
+
+/** 项目：编辑器导入/导出的顶层文档，聚合站点、线路、换乘、票价与拥挤度规则。 */
 export interface Project {
   id?: string;
   key_city: string;
@@ -218,6 +260,8 @@ export interface Project {
   stations: Station[];
   lines: Line[];
   transfers?: Transfer[];
+  /** 异名站虚拟换乘（可含步行/公交多种方式） */
+  virtual_transfers?: VirtualTransfer[];
   /** 票价体系（可编辑） */
   fare?: Fare;
   /** 拥挤度规则（按方向 id） */
@@ -225,6 +269,9 @@ export interface Project {
   extra?: unknown;
 }
 
+// ---------- 搜索、反向地理编码与周边查询结果 ----------
+
+/** 搜索结果条目：kind 为对象类别（site / line 等），distance_m 为与查询点的球面距离（米）。 */
 export interface SearchHit {
   kind: string;
   id: number;
@@ -237,11 +284,13 @@ export interface SearchHit {
   coords?: [number, number][];
 }
 
+/** 搜索响应：原查询串 + 命中列表。 */
 export interface SearchResult {
   query: string;
   hits: SearchHit[];
 }
 
+/** 反向地理编码结果：坐标所在位置、最近居民地 / POI 与文字摘要。 */
 export interface ReverseResult {
   lat: number;
   lon: number;
@@ -252,6 +301,7 @@ export interface ReverseResult {
   summary: string;
 }
 
+/** 周边查询命中的单个设施／地点。 */
 export interface NearbyItem {
   kind: string;
   id: number;
@@ -262,6 +312,7 @@ export interface NearbyItem {
   distance_m: number;
 }
 
+/** 周边查询响应：查询串、中心地、所属行政区列表与设施列表。 */
 export interface NearbyResult {
   query: string;
   center: { name: string; kind: string; lat: number; lon: number };
@@ -269,11 +320,15 @@ export interface NearbyResult {
   items: NearbyItem[];
 }
 
+// ---------- 项目列表与元信息 ----------
+
+/** 城市数据条目：城市名与对应的数据文件名。 */
 export interface CityEntry {
   file: string;
   city: string;
 }
 
+/** 项目列表项：项目 ID、名称、主城市与最后更新时间（ISO 字符串）。 */
 export interface ProjectMeta {
   id: string;
   name: string;
@@ -281,6 +336,13 @@ export interface ProjectMeta {
   updated_at: string;
 }
 
+// ---------- 工厂函数 ----------
+
+/**
+ * 创建一个空白项目，供新建项目时初始化默认字段。
+ * @param city 主城市名（写入 key_city 与 name），留空表示尚未指定城市。
+ * @returns 仅含默认元信息、站点/线路/换乘均为空数组的 Project。
+ */
 export function emptyProject(city = ''): Project {
   return {
     key_city: city,

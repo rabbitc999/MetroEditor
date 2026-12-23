@@ -5,9 +5,13 @@
 //   第 2 遍：只解析这些 way 需要的节点坐标，写入 SQLite；
 //   随后 join 坐标，按 0.1° 网格把每条 way 写入其 bbox 覆盖的分块文件。
 //
-// 用途：本地矢量底图，替代/加速云端瓦片显示。
-//
-// 用法：npm run build:osmbase -- <pbf路径> [输出目录]
+// 用途：本地矢量底图，替代/加速云端瓦片显示；产物由 src/server/osmbase.ts 读取。
+// 复用口径：与 MetroAndroid 路网提取保持同一道路等级集合（motorway/trunk/primary/secondary/tertiary 及 _link）；
+// 过滤规则：仅保留主干及以上道路、主要轨道（rail/subway/light_rail/tram/narrow_gauge）、主要水系（river/canal），
+//           其余 highway/railway/waterway 值丢弃；无 refs 的 way 丢弃。
+// 网格约定：GRID=0.1°；分块键 `gx_gy`，gx=floor((lon+180)/GRID)、gy=floor((lat+90)/GRID)（与服务端 osmbase.ts 一致）；
+//           几何不按分块裁剪，way 的 bbox 覆盖到的每个分块都会写入完整要素。
+// 运行环境：Node.js CLI 脚本（tsx 运行）；用法：npm run build:osmbase -- <pbf路径> [输出目录]
 
 import { DatabaseSync } from 'node:sqlite';
 import { createOSMStream } from 'osm-pbf-parser-node';
@@ -15,10 +19,11 @@ import { mkdir, writeFile, rm } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 
+// ---------- 网格与要素白名单 ----------
 // 分块网格（度）：约 11km × 11km
 const GRID = 0.1;
 
-// 底图需要的标签键
+// 底图需要的标签键（withTags 过滤，只读这三类标签）
 const TAG_KEYS = ['highway', 'railway', 'waterway'];
 
 // 道路等级（主干及以上，含连接线）
@@ -58,16 +63,24 @@ interface WayMeta {
   refs: number[];
 }
 
+/** 生成分块键（即文件名，不含 .json）：`${gx}_${gy}`。 */
 function gridKey(gx: number, gy: number): string {
   return `${gx}_${gy}`;
 }
 
+// ---------- 主流程 ----------
+/**
+ * 二遍扫描 PBF → SQLite 暂存 → join 坐标并分块 → 写出 `gx_gy.json` 与 meta.json。
+ * 副作用：在系统临时目录创建 SQLite 数据库（结束删除），写入/覆盖输出目录分块文件。
+ */
 async function main(): Promise<void> {
+  // CLI 参数：argv[2]=PBF 路径，argv[3]=输出目录（默认 <cwd>/data/osmbase）
   const pbf = process.argv[2] ?? 'D:/Desktop/Workspace/MyMetro/osm/china-261219.osm.pbf';
   const outDir = process.argv[3] ?? path.join(process.cwd(), 'data', 'osmbase');
   await mkdir(outDir, { recursive: true });
   const t0 = Date.now();
 
+  // 临时数据库：WAL + 关闭同步以减少全国级写入的耗时
   const tmpDb = path.join(os.tmpdir(), `osmbase-${process.pid}-${Date.now()}.db`);
   const db = new DatabaseSync(tmpDb);
   db.exec('PRAGMA journal_mode=WAL;');
@@ -102,6 +115,7 @@ async function main(): Promise<void> {
     if (!refs.length) continue;
     let kind: string | null = null;
     let cls = '';
+    // 分类优先级：highway（road）→ railway（rail）→ waterway（water）；均不在白名单则跳过
     if (tags.highway && HIGHWAY.has(tags.highway)) {
       kind = 'road';
       cls = tags.highway;
@@ -113,6 +127,7 @@ async function main(): Promise<void> {
       cls = tags.waterway;
     }
     if (!kind) continue;
+    // way 元信息入库，每个节点引用按顺序写入 refs，并把节点 id 加入待解析分片集合
     const id = item.id ?? 0;
     insWay.run(id, kind, cls);
     for (let i = 0; i < refs.length; i++) {
@@ -175,6 +190,10 @@ async function main(): Promise<void> {
   let pts: [number, number][] = [];
   let tileRows = 0;
 
+  /**
+   * 把一个 way 的坐标序列写入其 bbox 覆盖的所有分块（不裁剪几何，跨块元素会重复）。
+   * 少于 2 个点的退化线直接忽略。
+   */
   const flushWay = (): void => {
     if (pts.length < 2) return;
     let minLon = Infinity;
@@ -206,6 +225,7 @@ async function main(): Promise<void> {
   };
 
   let joinWays = 0;
+  // 按 (way_id, seq) 有序输出流式拼接折线；way 切换时刷出上一段，左连接缺失坐标的节点跳过
   for (const row of join.iterate()) {
     const wid = row.wid as number;
     if (wid !== curWid) {
@@ -222,6 +242,7 @@ async function main(): Promise<void> {
   db.exec('COMMIT');
   console.log(`join 完成：way ${joinWays}，分块记录 ${tileRows}`);
 
+  // 统计最终写入的 way 数；joinWays 仅用于输出日志与 meta
   // --- 落盘 ---
   console.log('写入分块文件 ...');
   const tileKeys = db.prepare('SELECT DISTINCT tile_key AS k FROM tiles').all() as Array<{ k: string }>;

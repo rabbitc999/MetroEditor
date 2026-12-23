@@ -1,0 +1,250 @@
+/* ============================================================
+   Metro View · 桌面端信息页面样式（src/desktop/styles.css）
+   用途：Electron 桌面壳内「城轨图册」各功能页的外壳与通用控件——侧栏导航、顶栏操作区、
+         内容卡片、表单、按钮、列表、标签、路线卡片、Toast，以及地图页/编辑页的悬浮层。
+   主题：浅色蓝白（主色 --blue #12B7F5），页面底色 #F5F6F8，卡片白底圆角 14px。
+   说明：本文件只负责桌面壳页面；iframe 地图内部样式见 map/map.css，
+         线路编辑器（editor.html）内部样式见 src/web/style.css，三套互不加载。
+   ============================================================ */
+
+/* ---------- 主题变量与基础排版 ---------- */
+:root {
+  --blue: #12B7F5;
+  --blue-dark: #0096D6;
+  --blue-soft: #E1F4FF;
+  --head: #EAF5FC;
+  --page: #F5F6F8;
+  --card: #FFFFFF;
+  --text: #1A1A1A;
+  --muted: #8A8A8A;
+  --line: #ECECEC;
+  --danger: #E24B4A;
+  --radius: 14px;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body {
+  font-family: "Microsoft YaHei", "PingFang SC", "Segoe UI", sans-serif;
+  background: var(--page);
+  color: var(--text);
+  font-size: 14px;
+  overflow: hidden;
+}
+button, input, select { font-family: inherit; font-size: inherit; }
+button { cursor: pointer; }
+
+/* ---------- 应用骨架：左侧栏 + 右侧主区 ---------- */
+#app { display: flex; height: 100vh; }
+/* ---------- 侧栏：导航列表与底部条 ---------- */
+#sidebar {
+  width: 236px; flex: none; background: var(--card);
+  border-right: 1px solid var(--line); display: flex; flex-direction: column;
+}
+/* 顶栏菜单按钮：仅窄屏（侧边栏被隐藏时）出现 */
+#menuBtn { display: none; }
+/* 页面宽度不够时才隐藏侧边栏，改为 ☰ 叠加展开 */
+@media (max-width: 1080px) {
+  #sidebar {
+    display: none; position: fixed; top: 0; left: 0; height: 100vh; z-index: 50;
+    box-shadow: 2px 0 16px #00000018;
+  }
+  body.nav-open #sidebar { display: flex; }
+  #menuBtn { display: inline-flex; align-items: center; justify-content: center; position: absolute; top: 12px; left: 12px; z-index: 20; }
+}
+#nav { flex: 1; overflow-y: auto; padding: 20px 10px 12px; }
+.nav-group { color: var(--muted); font-size: 11px; padding: 14px 12px 6px; letter-spacing: .08em; }
+.nav-item {
+  display: flex; align-items: center; gap: 10px;
+  padding: 11px 12px; border-radius: 10px; color: var(--text);
+  cursor: pointer; user-select: none;
+}
+.nav-item:hover { background: var(--page); }
+.nav-item.active { background: var(--blue-soft); color: var(--blue-dark); font-weight: 600; }
+.nav-item .ico { width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; color: var(--blue-dark); flex: none; }
+.nav-item .ico svg { width: 18px; height: 18px; display: block; }
+
+.sidebar-foot { padding: 14px 18px 18px; border-top: 1px solid var(--line); font-size: 12px; color: var(--muted); }
+.mode-switch { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text); cursor: pointer; }
+.mode-switch input { accent-color: var(--blue); }
+
+/* ---------- 主区布局与顶栏操作区 ---------- */
+#main { flex: 1; min-width: 0; display: flex; flex-direction: column; position: relative; }
+/* 所有页面不显示蓝色标题栏与页面标题；仅在有顶栏操作时保留透明按钮行 */
+#topbar {
+  height: auto; flex: none; background: transparent;
+  display: flex; align-items: center; gap: 12px; padding: 0 22px;
+  border-bottom: none; font-size: 17px; font-weight: 700;
+}
+#pageTitle { display: none; }
+#topbarRight { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+#topbarRight:empty { display: none; }
+.icon-btn {
+  width: 34px; height: 34px; border: none; border-radius: 9px;
+  background: transparent; color: var(--blue-dark); font-size: 20px;
+}
+.icon-btn:hover { background: var(--blue-soft); }
+/* ---------- 内容区与卡片 / 指标格 ---------- */
+#content { flex: 1; overflow-y: auto; padding: 18px 22px 40px; }
+#content.map-mode { overflow: hidden; padding: 0; }
+
+.card { background: var(--card); border-radius: var(--radius); padding: 18px; margin-bottom: 14px; }
+.card h2 { font-size: 16px; margin: 0 0 14px; }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.tile { background: var(--page); border-radius: 12px; padding: 12px 14px; }
+.tile .label { color: var(--muted); font-size: 12px; }
+.tile .value { font-size: 20px; font-weight: 700; margin-top: 4px; }
+
+/* ---------- 键值行（UI.row） ---------- */
+.row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.row:last-child { border-bottom: none; }
+.row .k { color: var(--muted); min-width: 88px; }
+.row .v { flex: 1; text-align: right; word-break: break-all; }
+
+/* ---------- 表单：字段、输入框与行内排列 ---------- */
+.field { display: flex; flex-direction: column; gap: 6px; }
+.field label { color: var(--muted); font-size: 12px; }
+input[type=text], input[type=search], select {
+  width: 100%; padding: 11px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: #fff; outline: none;
+}
+input:focus, select:focus { border-color: var(--blue); }
+.form-row { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
+.form-row .field { flex: 1; min-width: 180px; }
+
+/* ---------- 按钮（默认主按钮 / secondary / ghost / danger） ---------- */
+.btn {
+  padding: 10px 18px; border: none; border-radius: 10px;
+  background: var(--blue); color: #fff; font-weight: 600;
+}
+.btn:hover { background: var(--blue-dark); }
+.btn.secondary { background: var(--blue-soft); color: var(--blue-dark); }
+.btn.ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); }
+.btn.danger { background: var(--danger); }
+.btn-row { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
+.btn-row .btn { flex: none; white-space: nowrap; }
+
+/* ---------- 分段切换控件（查询策略选择） ---------- */
+.seg { display: inline-flex; background: var(--page); border-radius: 10px; padding: 3px; gap: 2px; }
+.seg button { border: none; background: transparent; padding: 8px 14px; border-radius: 8px; color: var(--muted); }
+.seg button.active { background: #fff; color: var(--blue-dark); font-weight: 600; box-shadow: 0 1px 3px #00000010; }
+
+/* ---------- 标签（状态/线路/警示）与色点 ---------- */
+.tag { display: inline-block; padding: 2px 8px; border-radius: 7px; background: var(--blue-soft); color: var(--blue-dark); font-size: 12px; margin-right: 6px; }
+.tag.warn { background: #FFF0E8; color: #C96A1E; }
+.tag.danger { background: #FFECEB; color: var(--danger); }
+
+/* ---------- 列表与空状态 ---------- */
+.list { display: flex; flex-direction: column; }
+.list-item { display: flex; align-items: center; gap: 12px; padding: 12px 4px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.list-item:hover { background: var(--page); }
+.list-item:last-child { border-bottom: none; }
+.list-item .grow { flex: 1; min-width: 0; }
+.list-item .sub { color: var(--muted); font-size: 12px; margin-top: 3px; }
+.line-dot { width: 12px; height: 12px; border-radius: 50%; flex: none; }
+.muted { color: var(--muted); }
+.small { font-size: 12px; }
+.empty { text-align: center; color: var(--muted); padding: 40px 0; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+
+/* ---------- 站名联想下拉（attachSuggest 生成 .relative > .suggest） ---------- */
+.suggest { position: absolute; z-index: 20; background: #fff; border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 6px 22px #00000018; max-height: 260px; overflow-y: auto; min-width: 220px; }
+.suggest div { padding: 9px 12px; cursor: pointer; }
+.suggest div:hover { background: var(--blue-soft); }
+.relative { position: relative; }
+
+/* ---------- 路线结果卡片与分段明细 ---------- */
+.route-card { border-left: 4px solid var(--blue); }
+.route-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+.route-head .big { font-size: 24px; font-weight: 700; color: var(--blue-dark); }
+.segment { padding: 12px 0; border-bottom: 1px dashed var(--line); }
+.segment:last-child { border-bottom: none; }
+.segment .bar { height: 10px; border-radius: 5px; margin: 8px 0; }
+.station-chain { color: var(--muted); font-size: 12px; line-height: 1.7; }
+
+/* ---------- 数据表格 ---------- */
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 9px 10px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 500; font-size: 12px; }
+td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* ---------- 全局 Toast 与 iframe 容器（地图页 / 编辑页） ---------- */
+.toast {
+  position: fixed; left: 50%; bottom: 40px; transform: translateX(-50%);
+  background: #333; color: #fff; padding: 10px 18px; border-radius: 9px; z-index: 100;
+}
+#mapFrame { width: 100%; height: 100%; border: none; display: block; }
+.editor-page { position: relative; width: 100%; height: 100%; }
+.editor-frame { width: 100%; height: 100%; border: none; display: block; }
+/* ---------- 线路编辑页：body.editor-mode 下顶栏悬浮在地图上 ---------- */
+/* 线路编辑页：顶栏悬浮在地图顶部，按钮与编辑器搜索框同一 y 轴 */
+body.editor-mode #topbar {
+  position: absolute; top: 0; left: 0; right: 0; z-index: 20;
+  background: transparent; border-bottom: none; pointer-events: none;
+  align-items: flex-start; padding: 12px;
+}
+body.editor-mode #topbar #pageTitle { display: none; }
+body.editor-mode #topbar #menuBtn {
+  display: inline-flex; align-items: center; justify-content: center;
+  pointer-events: auto; width: 42px; height: 42px;
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(27, 54, 92, 0.12);
+  color: #2f6fa8;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(27, 54, 92, 0.12);
+}
+body.editor-mode #topbar #menuBtn svg { width: 20px; height: 20px; display: block; }
+body.editor-mode #topbar #menuBtn:hover { background: #ffffff; color: #1b4f80; }
+body.editor-mode #sidebar { display: none; }
+body.editor-mode.editor-sidebar-open #sidebar { display: flex; }
+body.editor-mode #topbarRight { pointer-events: auto; }
+/* 与编辑器 HUD 卡片同一套白色毛玻璃底，悬浮在地图上也能清晰可读 */
+body.editor-mode #topbarRight .btn {
+  background: rgba(255, 255, 255, 0.95);
+  border: 1px solid rgba(27, 54, 92, 0.12);
+  color: #2f6fa8;
+  font-weight: 500;
+  font-size: 13px;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(27, 54, 92, 0.12);
+}
+body.editor-mode #topbarRight .btn:hover {
+  background: #ffffff;
+  color: #1b4f80;
+}
+[hidden] { display: none !important; }
+
+/* ---------- 线路地图页：iframe 占满 + 左上工具栏 + 右上复位按钮 ---------- */
+.map-page { position: relative; width: 100%; height: 100%; }
+.map-toolbar {
+  position: absolute; z-index: 12; top: 16px; left: 16px;
+  display: flex; align-items: center; gap: 10px;
+  background: rgba(255, 255, 255, 0.94); border-radius: 12px;
+  padding: 8px 12px; box-shadow: 0 2px 12px #00000018;
+}
+.map-toolbar select { width: 170px; padding: 7px 10px; }
+.map-tip { color: var(--muted); white-space: nowrap; }
+/* 复位视图按钮与地图工具栏同一行，不占用顶部标题区域 */
+.btn.map-reset-btn {
+  position: absolute; z-index: 12; top: 16px; right: 16px;
+  background: rgba(255, 255, 255, 0.94);
+  border: 1px solid rgba(27, 54, 92, 0.12);
+  color: var(--blue-dark);
+  border-radius: 12px;
+  padding: 8px 14px;
+  box-shadow: 0 2px 12px #00000018;
+}
+.btn.map-reset-btn:hover { background: #fff; color: var(--blue-dark); }
+
+/* ---------- 列表激活态、站内链接与城市页运营公司条目 ---------- */
+.list-item.active { background: var(--blue-soft); }
+.station-chain a { color: var(--blue-dark); text-decoration: none; }
+.station-chain a:hover { text-decoration: underline; }
+/* 旧版地图信息面板（桌面壳改为在页面内展示站点信息，保留规则避免残留引用出错）。 */
+#info-panel { display: none; }
+
+/* 运营公司条目：每家公司一块，标题为名称（必要时附简称）。 */
+.op-block { padding: 12px 0; border-bottom: 1px solid var(--line); }
+.op-block:last-child { border-bottom: none; }
+.op-title { font-weight: 600; font-size: 14px; line-height: 1.5; word-break: break-word; }
+.op-block .small { line-height: 1.7; word-break: break-word; }
+

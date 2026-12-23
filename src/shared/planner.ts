@@ -3,12 +3,25 @@
 //   节点 = 站点 + 线路，同线相邻站双向可达，同站换线路计入换乘时间与换乘次数；
 //   用 Dijkstra 按权重搜索（最快 / 最少换乘 / 最短距离 / 最低票价）；
 //   结果整理为分段路线（每段同一条线），并按票价体系算价。
+// 模块职责：线网图构建（含环线闭合、同站换乘、异名站虚拟换乘）、代价权重、Dijkstra 最短路、
+//   路线分段还原以及整条路线的票价结算。
+// 使用层：src/server（路线查询接口）、src/web（页面路径查询）、src/desktop（行程信息展示）。
+// 关键约定：
+//   - 站名在同一项目中唯一，图节点键为「站名@@线路id」；
+//   - 时间单位为秒（对外展示再换算为分钟），里程单位为公里，票价单位为元；
+//   - 未来模式通过 visibleStationIds 过滤未来站/撤销站与对应区间。
 
-import type { Fare, FareSystem, Line, Project, Station } from './types';
+import type { Fare, FareSystem, Line, Project, Station, VirtualTransferMode } from './types';
 import { haversineM } from './metro';
 
-export type PlanWeight = 'fast' | 'few' | 'short' | 'cheap';
+// ---------- 对外类型 ----------
 
+/** 规划权重：fast 最快 / few 最少换乘 / short 最短距离 / cheap 最低票价。 */
+export type PlanWeight = 'fast' | 'few' | 'short' | 'cheap';
+/** 虚拟换乘出行方式：auto 自动选最快，walk 仅步行，bus 优先公交 */
+export type VirtualMode = 'auto' | 'walk' | 'bus';
+
+/** 规划结果中的一段：同一线路上的连续乘车段，或一段异名站虚拟换乘（步行/公交接驳）。 */
 export interface PlanSegment {
   lineId: string;
   lineName: string;
@@ -20,8 +33,15 @@ export interface PlanSegment {
   minutes: number;
   /** 方向说明，如「开往 环球度假区」 */
   direction: string;
+  /** 是否为异名站虚拟换乘段（非乘车） */
+  isVirtual?: boolean;
+  /** 虚拟换乘方式 */
+  mode?: 'walk' | 'bus';
+  /** 公交接驳线路一览 */
+  busLines?: string[];
 }
 
+/** 一条完整规划路线：途经站序、分段明细、总里程/耗时/换乘次数/站数与总票价。 */
 export interface PlanRoute {
   path: string[];
   segments: PlanSegment[];
@@ -35,6 +55,7 @@ export interface PlanRoute {
   weight: PlanWeight;
 }
 
+/** 票价明细条目：一次连续计费区间的线路、计价系统、起止站、里程与小计。 */
 export interface FareDetail {
   lineId: string;
   lineName: string;
@@ -47,11 +68,16 @@ export interface FareDetail {
   isSpecial: boolean;
 }
 
+/** 规划选项：权重、时间轴模式与虚拟换乘方式偏好。 */
 export interface PlanOptions {
   weight?: PlanWeight;
   /** 未来模式（按 future_stops / removed_stops 过滤站点与线路） */
   future?: boolean;
+  /** 虚拟换乘方式：auto（默认，自动选最快）/ walk / bus */
+  virtualMode?: VirtualMode;
 }
+
+// ---------- 运营参数与内部结构 ----------
 
 // 运营参数（与 MetroAndroid operation_params 默认值一致）
 const ENTRY_TIME = 120; // 进站时间（秒）
@@ -62,6 +88,7 @@ const SPEED_KMH = 35; // 均速（km/h）
 const ROUTE_FACTOR = 1.15; // 直线距离 → 轨道里程估算系数
 const MAX_TRANSFERS = 8;
 
+/** 图的边：乘车边（isTransfer=false）或换乘/虚拟换乘边（isTransfer=true，里程记 0）。 */
 interface Edge {
   to: string;
   toStation: string;
@@ -69,8 +96,12 @@ interface Edge {
   distKm: number;
   seconds: number;
   isTransfer: boolean;
+  isVirtual?: boolean;
+  mode?: 'walk' | 'bus';
+  busLines?: string[];
 }
 
+/** 线网图：邻接表、每站可达线路集合、线路与站点索引。 */
 interface Graph {
   adj: Map<string, Edge[]>;
   linesAt: Map<string, Set<string>>;
@@ -78,6 +109,7 @@ interface Graph {
   stationMap: Map<string, Station>;
 }
 
+/** Dijkstra 搜索状态：累计时间/里程/换乘/站数，parent 与 incoming 用于回溯路径。 */
 interface SearchState {
   node: string;
   station: string;
@@ -90,6 +122,7 @@ interface SearchState {
   incoming?: Edge;
 }
 
+/** 还原路线时正在累积的乘车段（同线连续边合并为一段后才落入 PlanSegment）。 */
 interface WipSeg {
   lineId: string;
   lineName: string;
@@ -100,8 +133,31 @@ interface WipSeg {
   distanceKm: number;
   seconds: number;
   direction: string;
+  isVirtual?: boolean;
+  mode?: 'walk' | 'bus';
+  busLines?: string[];
 }
 
+// ---------- 虚拟换乘方式选择 ----------
+
+/**
+ * 按出行方式偏好从虚拟换乘规则里挑一个可用方式。
+ * 规则未提供 modes 时，用旧的 time_minutes / mode 字段合成单一方式以兼容旧数据。
+ * @param v 虚拟换乘规则（modes 或旧字段）
+ * @param pref 偏好：auto 取耗时最短；walk / bus 仅在该方式中取最短
+ * @returns 选中的方式；无符合偏好的方式时返回 null
+ */
+export function pickVirtualMode(v: { modes?: VirtualTransferMode[]; time_minutes?: number; mode?: 'walk' | 'bus' }, pref: VirtualMode = 'auto') {
+  const modes = (v.modes && v.modes.length ? v.modes : [
+    { mode: (v.mode === 'bus' ? 'bus' : 'walk') as 'walk' | 'bus', minutes: Number(v.time_minutes || 6), label: v.mode === 'bus' ? '公交' : '步行' },
+  ]).filter(m => m.mode === 'walk' || m.mode === 'bus');
+  if (!modes.length) return null;
+  const pool = pref === 'auto' ? modes : modes.filter(m => m.mode === pref);
+  if (!pool.length) return null;
+  return pool.reduce((a, b) => (b.minutes < a.minutes ? b : a));
+}
+
+/** 图节点键：「站名@@线路id」，同一站不同线路是不同节点。 */
 function nodeKey(station: string, lineId: string): string {
   return `${station}@@${lineId}`;
 }
@@ -117,6 +173,11 @@ function visibleStationIds(l: Line, future: boolean): string[] {
   return l.station_ids.filter((n) => !l.future_stops?.includes(n));
 }
 
+/**
+ * 取站点在某条线路上的坐标。
+ * 换乘站优先取该线专属的 platform_coords，缺省回退站点统一经纬度。
+ * @returns [lon, lat]；站点不存在时返回 null
+ */
 function stationCoord(st: Station | undefined, lineId: string): [number, number] | null {
   if (!st) return null;
   const pc = st.platform_coords?.[lineId];
@@ -124,7 +185,10 @@ function stationCoord(st: Station | undefined, lineId: string): [number, number]
   return [st.lon, st.lat];
 }
 
-/** 方向描述：沿线路站序判断开往首站还是末站。 */
+/**
+ * 方向描述：沿线路站序判断开往首站还是末站。
+ * 仅在 from 到 to 沿 station_ids 正向移动时写「开往 末站」，反向写「开往 首站」。
+ */
 function directionText(l: Line, from: string, to: string): string {
   const ids = l.station_ids;
   const fi = ids.indexOf(from);
@@ -133,8 +197,24 @@ function directionText(l: Line, from: string, to: string): string {
   return fi < ti ? `开往 ${ids[ids.length - 1]}` : `开往 ${ids[0]}`;
 }
 
-/** 构建「站点+线路」图（含同站换乘边与环线闭合边）。 */
-export function buildGraph(project: Project, future = false): Graph {
+// ---------- 线网图构建 ----------
+
+/**
+ * 构建「站点+线路」图（含同站换乘边、环线闭合边与异名站虚拟换乘边）。
+ * 算法说明：
+ *   - 乘车边：对每条线路取当前时间轴可见站序；有 segments 台账时以台账的相邻站对为准
+ *     （删站后已重连，保证导航与地图线位一致），否则按站序相邻连接；环线补末站→首站闭合边。
+ *     单向边耗时 = 距离/限速 + 停站时间，距离 = 球面直线距离 × 绕行系数，速度上限 45 km/h；
+ *     每条边同时添加反向边，构成无向图。
+ *   - 同站换乘边：同一站点出现的线路两两双向连接，耗时 = 换乘步行 + 平均候车，里程 0。
+ *   - 虚拟换乘边：异名站 a/b 各自所有线路组合双向连边（未来模式跳过已撤销规则），
+ *     按 virtualMode 选择步行或公交方式计耗时，isVirtual 标记用于分段展示与票价切断。
+ * @param project 项目数据
+ * @param future 是否按未来模式（未来站/撤销站变更）建图
+ * @param virtualMode 虚拟换乘方式偏好（auto / walk / bus）
+ * @returns 邻接表、站点线路集合及线路/站点索引
+ */
+export function buildGraph(project: Project, future = false, virtualMode: VirtualMode = 'auto'): Graph {
   const stationMap = new Map(project.stations.map((s) => [s.name, s]));
   const lineMap = new Map(project.lines.map((l) => [l.id, l]));
   const adj = new Map<string, Edge[]>();
@@ -185,7 +265,7 @@ export function buildGraph(project: Project, future = false): Graph {
     const idSet = new Set(ids);
     const segs = future && l.future_segments?.length ? l.future_segments : l.segments;
     if (segs !== undefined) {
-      // 以区间台账为准：删中间站留下的缺口没有区间，不再连通
+      // 以区间台账为准：删中间站时已重连前后站，导航结果与地图线位一致
       for (const sg of segs) {
         if (sg.a !== sg.b && idSet.has(sg.a) && idSet.has(sg.b)) addRide(sg.a, sg.b, l.id);
       }
@@ -231,10 +311,58 @@ export function buildGraph(project: Project, future = false): Graph {
     }
   }
 
+  // 异名站虚拟换乘边：按方式（步行 / 公交）选择耗时，并切断票价连续计费。
+  for (const v of project.virtual_transfers ?? []) {
+    if (!v || !v.station_a || !v.station_b) continue;
+    if (future && v.is_future_removed) continue;
+    const aSet = linesAt.get(v.station_a);
+    const bSet = linesAt.get(v.station_b);
+    if (!aSet || !bSet) continue;
+    const chosen = pickVirtualMode(v, virtualMode);
+    if (!chosen) continue;
+    const seconds = Math.max(1, Math.round(chosen.minutes * 60));
+    for (const aLine of aSet) {
+      for (const bLine of bSet) {
+        addEdge(nodeKey(v.station_a, aLine), {
+          to: nodeKey(v.station_b, bLine),
+          toStation: v.station_b,
+          toLine: bLine,
+          distKm: 0,
+          seconds,
+          isTransfer: true,
+          isVirtual: true,
+          mode: chosen.mode,
+          busLines: chosen.lines,
+        });
+        addEdge(nodeKey(v.station_b, bLine), {
+          to: nodeKey(v.station_a, aLine),
+          toStation: v.station_a,
+          toLine: aLine,
+          distKm: 0,
+          seconds,
+          isTransfer: true,
+          isVirtual: true,
+          mode: chosen.mode,
+          busLines: chosen.lines,
+        });
+      }
+    }
+  }
+
   return { adj, linesAt, lineMap, stationMap };
 }
 
-/** 根级票价阶梯（metro 系统）：分段 → 线性延伸 → 默认起步价。对齐 FareCalculator.calcBaseFare。 */
+// ---------- 票价计算 ----------
+
+/**
+ * 根级票价阶梯（metro 系统）：分段 → 线性延伸 → 默认起步价。对齐 FareCalculator.calcBaseFare。
+ * 取价规则：里程 <= 0 返回 0；命中 [rangeStart, rangeEnd) 分段则取 fare；
+ * 超出分段且达到 linearExtension.threshold 时按 baseFare + 超出里程 × ratePerKm 线性加价；
+ * 其余情况取默认起步价 default_fare。
+ * @param f 项目票价体系（可为空）
+ * @param distKm 累计乘车里程（公里）
+ * @returns 未取整的票价（元）
+ */
 export function fareOf(f: Fare | undefined, distKm: number): number {
   if (distKm <= 0) return 0;
   const base = f?.default_fare ?? 2;
@@ -248,7 +376,15 @@ export function fareOf(f: Fare | undefined, distKm: number): number {
   return base;
 }
 
-/** 单个计价系统按里程计价（对齐 FareSystemRule.fareFor）。 */
+/**
+ * 单个计价系统按里程计价（对齐 FareSystemRule.fareFor）。
+ * 支持 flat 一票制、perKm 每公里、ladder 里程阶梯（含 linearExtension 与最高档兜底），
+ * 再应用 minFare 下限与 roundTo 小数位取整；metro 或不存在的系统回退根级 fareOf。
+ * @param project 项目数据
+ * @param sysId 计价系统 id（'metro' 表示根级地铁票价）
+ * @param distKm 该计费区间累计里程（公里）
+ * @returns 小计、系统显示名以及是否为独立系统（isSpecial 为 true 时明细按系统名展示）
+ */
 function systemFare(project: Project, sysId: string, distKm: number): { total: number; systemName: string; isSpecial: boolean } {
   const f = project.fare;
   const rule: FareSystem | undefined = sysId === 'metro' ? undefined : (f?.systems ?? []).find((s) => s.id === sysId);
@@ -284,7 +420,11 @@ function systemFare(project: Project, sysId: string, distKm: number): { total: n
   return { total: raw, systemName: rule.name || sysId, isSpecial: true };
 }
 
-/** 查找特殊线路票价：all 一口价，或按起止站匹配 segment。 */
+/**
+ * 查找特殊线路票价：all 一口价，或按起止站匹配 segment。
+ * 优先匹配该线的 all 一口价规则，其次匹配起止站完全一致的区间规则。
+ * @returns 命中的票价（元）；无匹配返回 null
+ */
 function findSpecialFare(project: Project, lineId: string, from: string, to: string): number | null {
   const specials = project.fare?.specialLines ?? [];
   const rules = specials.filter((s) => s.line === lineId);
@@ -298,7 +438,19 @@ function findSpecialFare(project: Project, lineId: string, from: string, to: str
   return null;
 }
 
-/** 按 FareCalculator 口径计算整条路线的票价与明细：特殊线路单独结算，其余按计价系统累计里程。 */
+/**
+ * 按 FareCalculator 口径计算整条路线的票价与明细：特殊线路单独结算，其余按计价系统累计里程。
+ * 算法说明：
+ *   顺序扫描路线分段，维护一个「当前计费区间」累加器 acc；
+ *   - 虚拟换乘段：不累计地铁里程，先结算当前区间（出站换乘两段独立计费）；
+ *   - 特殊票价线路（all 或起止站匹配）：先结算当前区间，再单独生成一条明细；
+ *   - 普通乘车段：按线路 fare_system 取计价系统 id；mergeAcrossSystems 为真时全部并入 metro。
+ *     系统切换，或当前系统 combine=false（不与其他线合并计费）时，先结算再新开区间；
+ *   最后对明细求和，应用 fare_cap 封顶并保留两位小数，明细小计同样保留两位小数。
+ * @param project 项目数据（读取 fare 配置与线路 fare_system）
+ * @param segments 路线分段（含虚拟换乘段）
+ * @returns fare 为路线总票价（元），details 为逐段计费明细
+ */
 export function calcRouteFare(project: Project, segments: PlanSegment[]): { fare: number; details: FareDetail[] } {
   const f = project.fare;
   const merge = f?.mergeAcrossSystems === true;
@@ -325,6 +477,11 @@ export function calcRouteFare(project: Project, segments: PlanSegment[]): { fare
   };
 
   for (const seg of segments) {
+    // 虚拟换乘切断：异名站之间不累计地铁里程，按两段独立计费
+    if (seg.isVirtual) {
+      flush();
+      continue;
+    }
     const special = findSpecialFare(project, seg.lineId, seg.from, seg.to);
     if (special != null) {
       flush();
@@ -363,11 +520,15 @@ export function calcRouteFare(project: Project, segments: PlanSegment[]): { fare
   return { fare: total, details };
 }
 
+// ---------- 最小堆与代价函数 ----------
+
+/** 二叉最小堆元素：节点键 + 当前代价值。 */
 interface HeapItem {
   node: string;
   cost: number;
 }
 
+/** 按 cost 排序的二叉最小堆，供 Dijkstra 反复取最小代价节点。 */
 class MinHeap {
   private a: HeapItem[] = [];
   size(): number {
@@ -407,6 +568,13 @@ class MinHeap {
   }
 }
 
+/**
+ * 把搜索状态换算为可比较的标量代价，由权重决定时间、换乘、距离、票价各占的比重。
+ * - fast：秒数为主，换乘与里程轻微惩罚；
+ * - few：换乘次数权重最高（每次约 15 分钟）；
+ * - short：里程为主，时间和换乘作次要惩罚；
+ * - cheap：以当前累计里程的阶梯票价为主，时间与换乘作次要惩罚。
+ */
 function costOf(weight: PlanWeight, s: SearchState, project: Project): number {
   switch (weight) {
     case 'few':
@@ -421,6 +589,21 @@ function costOf(weight: PlanWeight, s: SearchState, project: Project): number {
   }
 }
 
+// ---------- 路径还原 ----------
+
+/**
+ * 由 Dijkstra 终点的 parent 链回溯生成对外路线。
+ * 算法说明：
+ *   - 先沿 parent 反向回溯再反转，得到从起点到终点的状态链；
+ *   - 遍历相邻状态的入边：虚拟换乘边先结束当前乘车段，再单独生成步行/公交接驳段；
+ *     同站换乘边结束当前乘车段；普通乘车边若与当前段同线则合并累加，否则新开一段；
+ *   - 最终整理出去重站序 path、分段 segments、总里程、分钟数、换乘次数并调用 calcRouteFare 算价。
+ * @param project 项目数据（用于票价计算）
+ * @param g 建好的线网图（取线路名称/颜色）
+ * @param goal Dijkstra 搜到的终点状态
+ * @param weight 本次规划所用权重（原样写回结果）
+ * @returns 完整规划路线
+ */
 function buildRoute(project: Project, g: Graph, goal: SearchState, weight: PlanWeight): PlanRoute {
   const chain: SearchState[] = [];
   for (let s: SearchState | undefined = goal; s; s = s.parent) chain.unshift(s);
@@ -439,12 +622,36 @@ function buildRoute(project: Project, g: Graph, goal: SearchState, weight: PlanW
       distanceKm: cur.distanceKm,
       minutes: Math.max(1, Math.round(cur.seconds / 60)),
       direction: cur.direction,
+      ...(cur.isVirtual ? { isVirtual: true, mode: cur.mode, busLines: cur.busLines } : {}),
     });
     cur = null;
   };
 
   for (let i = 1; i < chain.length; i++) {
     const e = chain[i].incoming!;
+    if (e.isVirtual) {
+      finalize();
+      const from = chain[i - 1].station;
+      const mode = e.mode || 'walk';
+      const lines = e.busLines || [];
+      segments.push({
+        lineId: mode === 'bus' ? 'BUS' : 'WALK',
+        lineName: mode === 'bus'
+          ? (lines.length ? '公交接驳 · ' + lines.join(' / ') : '公交接驳')
+          : '出站步行',
+        color: '#9AA5B1',
+        from,
+        to: e.toStation,
+        stations: [from, e.toStation],
+        distanceKm: 0,
+        minutes: Math.max(1, Math.round(e.seconds / 60)),
+        direction: '',
+        isVirtual: true,
+        mode,
+        busLines: lines,
+      });
+      continue;
+    }
     if (e.isTransfer) {
       finalize();
       continue;
@@ -490,15 +697,33 @@ function buildRoute(project: Project, g: Graph, goal: SearchState, weight: PlanW
   };
 }
 
-/** 规划一条路线；不可达或站点不存在返回 null。 */
+// ---------- 路线规划入口 ----------
+
+/**
+ * 规划一条路线；不可达或站点不存在返回 null。
+ * 算法说明（Dijkstra + 最小堆）：
+ *   1. 起点站可搭乘的每条线路各建一个初始状态（计进站时间 + 平均候车），压入最小堆；
+ *   2. 每次弹出当前代价最小的候选，若代价已过期（大于 best 中该节点的最新代价）则跳过；
+ *      若该状态已到达终点站则结束搜索（目标为任意线路上的终点站节点）；
+ *   3. 松弛邻边：换乘边累计 transfer 次数（超过 MAX_TRANSFERS 不再换乘），乘车边累计停站数；
+ *      新状态的标量代价更小时更新 best 并入堆；
+ *   4. 把终点状态交给 buildRoute 还原成分段路线并计算票价。
+ * 注意：同一「站点+线路」节点只保留当前权重下代价最低的状态；起终点相同直接返回零耗时路线。
+ * @param project 项目数据
+ * @param start 起点站名
+ * @param end 终点站名
+ * @param opts 权重、时间轴（现在/未来）与虚拟换乘方式偏好
+ * @returns 规划路线；起终点为空、站点不在线网中或不可达时返回 null
+ */
 export function planRoute(project: Project, start: string, end: string, opts: PlanOptions = {}): PlanRoute | null {
   const weight = opts.weight ?? 'fast';
   const future = opts.future ?? false;
+  const virtualMode = opts.virtualMode ?? 'auto';
   if (!start || !end) return null;
   if (start === end) {
     return { path: [start], segments: [], distanceKm: 0, minutes: 0, transfers: 0, stops: 0, fare: 0, fareDetails: [], weight };
   }
-  const g = buildGraph(project, future);
+  const g = buildGraph(project, future, virtualMode);
   if (!g.linesAt.has(start) || !g.linesAt.has(end)) return null;
 
   const best = new Map<string, SearchState>();

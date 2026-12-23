@@ -1,9 +1,19 @@
 // 自动地铁简图：把项目线网转成八方向示意图（布局算法移植自 city-and-metro/js/netlayout.js）。
 // 输出可直接渲染的站位与折线（y 已翻转为 SVG 坐标）。
+// 模块职责：从 Project 提取当前时间轴可见线路与相邻站对，投影到等距平面（公里）后交给
+//   schematicLayout.solveSchematic 做八方向排版，再整理为站点、折线、包围盒供渲染。
+// 使用层：src/web / src/desktop 的线路图页面与导出图片。
+// 关键约定：
+//   - 坐标系：经纬度先以线网重心为原点、按纬度余弦换算为公里平面 (x 东, y 北)，布局后再翻转 y 为 SVG 坐标；
+//   - 边上的折点（via）以站对键「a|b」索引，反向边需反转折点顺序；
+//   - 换乘站指被 2 条及以上可见线路经过的站点。
 
 import type { Line, Project, Station } from './types';
 import { solveSchematic, type SchematicLayout, type SchematicNet } from './schematicLayout';
 
+// ---------- 对外数据类型 ----------
+
+/** 简图站点：布局后的 SVG 坐标、是否换乘站及经过的线路 id 列表。 */
 export interface SchematicStation {
   name: string;
   x: number;
@@ -12,6 +22,7 @@ export interface SchematicStation {
   lines: string[];
 }
 
+/** 简图线路：某条线按站对顺序拼接后的 SVG 折线（含 via 折点）。 */
 export interface SchematicRoute {
   lineId: string;
   name: string;
@@ -19,15 +30,23 @@ export interface SchematicRoute {
   points: [number, number][];
 }
 
+/** 简图完整数据：站点、线路折线与全部点的包围盒（SVG 坐标）。 */
 export interface SchematicData {
   stations: SchematicStation[];
   routes: SchematicRoute[];
   bbox: { minX: number; maxX: number; minY: number; maxY: number };
 }
 
+// ---------- 常量 ----------
+
+/** 示意图基准站间距（布局单位），求解时传入其 0.9 倍作为八方向网格的基准长度。 */
 const UNIT = 96;
+/** 纬度方向每度对应的公里数（用于等距投影）。 */
 const DEG_KM_LAT = 110.574;
+/** 经度方向每度对应的公里数（赤道处，实际需乘 cos(纬度)）。 */
 const DEG_KM_LON = 111.32;
+
+// ---------- 线路可见性与相邻站对 ----------
 
 /** 当前时间轴下线路可见站序（现在模式跳过未来站；未来模式跳过撤销站与撤销线路）。 */
 function visibleStationIds(l: Line, future: boolean): string[] {
@@ -40,7 +59,14 @@ function visibleStationIds(l: Line, future: boolean): string[] {
   return l.station_ids.filter((n) => !l.future_stops?.includes(n));
 }
 
-/** 某条线在可见站序下的实际相邻站对：有区间台账（segments）时以台账为准，缺口不连。 */
+/**
+ * 某条线在可见站序下的实际相邻站对：有区间台账（segments）时以台账为准（删中间站已重连）。
+ * 环线若首尾站名不同，额外补一条「末站 → 首站」闭合边（台账中已有则不重复）。
+ * @param line 线路
+ * @param seq 当前时间轴下的可见站序
+ * @param future 是否未来模式（决定采用 future_segments 还是 segments）
+ * @returns 相邻站对列表 [起站, 止站]
+ */
 function linePairs(line: Line, seq: string[], future: boolean): [string, string][] {
   const idSet = new Set(seq);
   const result: [string, string][] = [];
@@ -60,7 +86,21 @@ function linePairs(line: Line, seq: string[], future: boolean): [string, string]
   return result;
 }
 
-/** 生成线网简图数据；无线可用时返回 null。 */
+// ---------- 简图生成入口 ----------
+
+/**
+ * 生成线网简图数据；无线可用时返回 null。
+ * 算法说明：
+ *   1. 过滤出当前时间轴可见且至少有 2 个有效站的线路，取得站序与相邻站对（环线含闭合对）；
+ *   2. 以所有可见站点的经纬度均值作为投影原点，按余弦修正换算为公里平面坐标；
+ *   3. 合并重复站对（同一对站被多条线路共用为一条布局边，并记录经过的线路），按首次出现顺序编号站点；
+ *   4. 边的几何长度取平面直线距离，中位数作为基准边长 L，连同邻接表交给 solveSchematic 做八方向排版；
+ *   5. 按各线路站对顺序拼接站点坐标与边上的 via 折点，翻转 y 轴，统计站点包围盒。
+ * 注意：via 键为有向站对「a|b」，取不到时尝试反向键并反转点序。
+ * @param project 项目数据
+ * @param opts.future 是否未来模式（默认 false，按现在时间轴）
+ * @returns 站点、线路折线与包围盒；没有可用线路或排版失败时返回 null
+ */
 export function buildSchematic(project: Project, opts: { future?: boolean } = {}): SchematicData | null {
   const future = opts.future ?? false;
   const stationMap = new Map<string, Station>(project.stations.map((s) => [s.name, s]));
@@ -151,6 +191,7 @@ export function buildSchematic(project: Project, opts: { future?: boolean } = {}
     net.stations[n] = { x: q[0], y: q[1] };
   }
 
+  // 交给八方向排版求解器：返回站点坐标 pos、边折点 via 与调试信息
   const pos = solveSchematic(lay, net, UNIT * 0.9);
   if (!pos.size) return null;
 
@@ -184,6 +225,7 @@ export function buildSchematic(project: Project, opts: { future?: boolean } = {}
   }
   if (!routes.length) return null;
 
+  // 统计包围盒：遍历站点与所有折线顶点（SVG 坐标）
   const flat: [number, number][] = [];
   for (const r of routes) for (const p of r.points) flat.push(p);
 

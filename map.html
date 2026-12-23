@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<!-- 城轨图册 · 交互式线网地图（D3 渲染）入口
+     桌面壳「线路地图」功能页以 iframe 嵌入，通过 postMessage（metro:load / metro:path / metro:lines 等）接收数据与指令；
+     DOM 包含地图容器 #container、站点悬浮提示 #tooltip、票价区提示 #zone-tooltip 与站点信息面板 #info-panel。 -->
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>交互式地铁线路图</title>
+  <link rel="icon" href="/icon.png" />
+  <link rel="stylesheet" href="/src/desktop/map/map.css" />
+</head>
+<body>
+<div id="container">
+  <div id="loading" role="status" aria-live="polite">地图加载中...</div>
+</div>
+
+<div class="tooltip" id="tooltip">
+  <div class="station-name"></div>
+  <div class="line-tag-container"></div>
+  <div class="express-container"></div>
+  <div class="pending-container"></div>
+  <div class="routing-container"></div>
+  <div class="other-names-container"></div>
+</div>
+
+<div class="tooltip" id="zone-tooltip">
+  <div class="zone-title"></div>
+  <div class="zone-meta"></div>
+  <div class="zone-attributes"></div>
+  <div class="zone-stations"></div>
+</div>
+
+<div id="info-panel">
+  <span class="close-btn" id="info-close">×</span>
+  <div id="info-content"></div>
+</div>
+
+<script src="/vendor/d3.min.js"></script>
+<script type="module" src="/src/desktop/map/main.ts"></script>
+</body>
+</html>

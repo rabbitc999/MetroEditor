@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- 城轨图册 · 线路编辑器独立入口
+     桌面壳内以 iframe（editor.html?embed=1）嵌入「线路编辑」功能页，通过 postMessage 与宿主通信；
+     由 src/web/main.ts 负责初始化地图、面板、交互与消息桥。 -->
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>城轨图册 · 线路编辑</title>
+    <link rel="icon" href="/icon.png" />
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/web/main.ts"></script>
+  </body>
+</html>

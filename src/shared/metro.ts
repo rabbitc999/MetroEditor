@@ -1,7 +1,17 @@
 // MetroEditor / MetroAndroid 地图 JSON 的导入与导出（纯 TS，前后端共用）。
+// 模块职责：
+//   - 在编辑器内部模型 Project 与 MetroAndroid/MetroEditor 地图 JSON 之间双向转换；
+//   - 提供球面距离（haversineM）、沿折线路径距离（pathDistanceM）等几何工具；
+//   - 把 JSON 中的轨道轨迹（tracks）按里程切片（spans）还原为可编辑的站间段与整线折线。
+// 使用层：src/server（导入导出接口）、src/web（编辑器保存/加载、渲染折线）、src/desktop（地图与信息页）。
+// 关键约定：
+//   - 坐标均为 [lon, lat] 经纬度（度），里程单位为公里（km），球面距离为米（m）；
+//   - 导出结果尽量保持 MetroAndroid JSON 口径（snake_case 字段名与默认值），导入时对缺失字段做宽容兜底；
+//   - 线路几何优先由 segments 台账生成，无 segments 时退回 geometry 或站点直连；
+//   - 环线里程切片在首尾接缝处走短边，与 MetroAndroid trackSlicePoints 对齐。
 
 import { curveLine, type Pt } from './curves';
-import { simplifyPath } from './fit';
+import { simplifyPath, SIMPLIFY_EPS } from './fit';
 import type {
   Accessibility,
   AccessibilityItem,
@@ -23,6 +33,7 @@ import type {
   TransferDiscount,
 } from './types';
 
+/** MetroAndroid 原始地图 JSON 的宽松结构：除已知字段外允许任意扩展键。 */
 export interface MetroRaw {
   key_city?: string;
   author?: string;
@@ -34,7 +45,14 @@ export interface MetroRaw {
   [k: string]: unknown;
 }
 
-/** 两点间球面距离（米），Haversine 公式。 */
+/**
+ * 两点间球面距离（米），Haversine 公式。
+ * @param lon1 起点经度（度）
+ * @param lat1 起点纬度（度）
+ * @param lon2 终点经度（度）
+ * @param lat2 终点纬度（度）
+ * @returns 球面大圆距离（米），地球半径取 6371 km。
+ */
 export function haversineM(lon1: number, lat1: number, lon2: number, lat2: number): number {
   const r = 6371000;
   const dLat = ((lat2 - lat1) * Math.PI) / 180;
@@ -45,6 +63,13 @@ export function haversineM(lon1: number, lat1: number, lon2: number, lat2: numbe
   return 2 * r * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
+/**
+ * 在折线顶点中查找距离给定坐标最近的顶点下标（经纬度平面欧氏距离近似）。
+ * @param polyline 折线顶点数组 [lon, lat][]
+ * @param lon 目标经度（度）
+ * @param lat 目标纬度（度）
+ * @returns 最近顶点的数组下标。
+ */
 function nearestIndex(polyline: [number, number][], lon: number, lat: number): number {
   let best = 0;
   let bestD = Infinity;
@@ -58,7 +83,16 @@ function nearestIndex(polyline: [number, number][], lon: number, lat: number): n
   return best;
 }
 
-/** 沿折线两点间的路径距离（米）；无法定位时退回直线距离。 */
+/**
+ * 沿折线两点间的路径距离（米）；无法定位时退回直线距离。
+ * 做法：把起终点吸附到折线上最近的顶点，累加两顶点之间各段 Haversine 距离。
+ * @param polyline 参考折线 [lon, lat][]
+ * @param lon1 起点经度（度）
+ * @param lat1 起点纬度（度）
+ * @param lon2 终点经度（度）
+ * @param lat2 终点纬度（度）
+ * @returns 沿折线的里程（米）；折线无效或起终点吸附到同一顶点时返回两点直线距离。
+ */
 export function pathDistanceM(
   polyline: [number, number][],
   lon1: number,
@@ -78,7 +112,18 @@ export function pathDistanceM(
   return acc > 0 ? acc : haversineM(lon1, lat1, lon2, lat2);
 }
 
-/** 从 MetroAndroid 完整地图 JSON 导入为编辑器 Project。 */
+/**
+ * 从 MetroAndroid 完整地图 JSON 导入为编辑器 Project。
+ * 算法说明：
+ *   1. 站点：读取基础坐标、别名/链接、每线平台坐标与无障碍信息；
+ *   2. 线路：把 direction 数组拆成「现在方向」与「未来方向」，按两者站集关系判定
+ *      延伸 / 撤销 / 端点拼接延伸 / 路由变更，推导 station_ids 与 future_stops / removed_stops / future_station_ids；
+ *   3. 几何：由 tracks（轨迹折线）+ spans（里程区间）切片还原站间段 segments 与整线 geometry；
+ *   4. 运营与计价：回写站点状态、区间地上地下类型、快车、交路，并解析 price / crowd_rules。
+ * 注意：空数组的 every 恒为 true，判断包含关系前必须确认两端站序都非空。
+ * @param raw MetroAndroid / MetroEditor 原始 JSON
+ * @returns 可直接交给编辑器与规划器使用的 Project
+ */
 export function importMetro(raw: MetroRaw): Project {
   const p: Project = {
     key_city: String(raw.key_city ?? ''),
@@ -91,8 +136,12 @@ export function importMetro(raw: MetroRaw): Project {
     stations: [],
     lines: [],
     transfers: [],
+    virtual_transfers: Array.isArray(raw.virtual_transfers)
+      ? (raw.virtual_transfers as Project['virtual_transfers'])
+      : [],
   };
 
+  // 站点：基础字段 + 每线平台坐标 + 别名/链接 + 无障碍信息
   for (const s of raw.stations ?? []) {
     const name = String(s?.name ?? '');
     if (!name) continue;
@@ -160,6 +209,7 @@ export function importMetro(raw: MetroRaw): Project {
     p.stations.push(st);
   }
 
+  // 线路：区分现在方向 / 未来方向，推导站序与未来差异站点
   for (const [id, lo] of Object.entries(raw.lines ?? {})) {
     const dirs = Array.isArray(lo?.direction) ? (lo.direction as Record<string, unknown>[]) : [];
     // 方向分为「现在方向」（is_future !== true，含 is_future_removed）与「未来方向」（is_future === true）。
@@ -307,6 +357,7 @@ export function importMetro(raw: MetroRaw): Project {
     p.lines.push(line);
   }
 
+  // 换乘关系：缺省 transfer_type 按站厅换乘 HALL 处理
   for (const t of raw.transfers ?? []) {
     const station = String(t?.station ?? '');
     const from = String(t?.from ?? '');
@@ -410,6 +461,7 @@ export function importMetro(raw: MetroRaw): Project {
 
 // ---------- 轨道几何（tracks + spans → 里程切片，同 MetroAndroid geometry.ts） ----------
 
+/** 轨道轨迹及其累计里程索引：path 为原始折线，cd[i] 为起点到第 i 个顶点的里程（km）。 */
 interface TrackGeo {
   id: string;
   path: [number, number][];
@@ -417,6 +469,12 @@ interface TrackGeo {
   total: number;
 }
 
+/**
+ * 解析 tracks 数组为 id → TrackGeo 的索引，同时预计算每个顶点的累计里程（km）。
+ * 跳过缺少 id 或顶点数不足 2 的无效轨道。
+ * @param tracks JSON 中的 tracks 原始数组
+ * @returns 轨道 id 到几何对象的映射
+ */
 function buildTrackMap(tracks: Record<string, unknown>[]): Map<string, TrackGeo> {
   const m = new Map<string, TrackGeo>();
   for (const t of tracks) {
@@ -435,6 +493,12 @@ function buildTrackMap(tracks: Record<string, unknown>[]): Map<string, TrackGeo>
   return m;
 }
 
+/**
+ * 在轨道上按累计里程插值取点：二分查找所在折线段后按比例线性插值。
+ * @param t 轨道几何及其累计里程表
+ * @param km 目标里程（km），越界时钳制到轨道首尾端点
+ * @returns 该里程处的 [lon, lat] 坐标
+ */
 function trackPointAtKm(t: TrackGeo, km: number): [number, number] {
   const { path, cd } = t;
   if (km <= cd[0]) return path[0];
@@ -454,7 +518,14 @@ function trackPointAtKm(t: TrackGeo, km: number): [number, number] {
   ];
 }
 
-/** 线性切片：fromKm → toKm（可反序）。 */
+/**
+ * 线性切片：fromKm → toKm（可反序）。
+ * 返回两端插值点及区间内所有轨道顶点，保证折线形状与轨道一致。
+ * @param t 轨道几何
+ * @param fromKm 起始里程（km）
+ * @param toKm 终止里程（km）；小于 fromKm 时结果反向
+ * @returns 切片折线 [lon, lat][]
+ */
 function sliceLinear(t: TrackGeo, fromKm: number, toKm: number): [number, number][] {
   const { path, cd } = t;
   const rev = toKm < fromKm;
@@ -467,8 +538,20 @@ function sliceLinear(t: TrackGeo, fromKm: number, toKm: number): [number, number
   return out;
 }
 
-/** 里程区间切片：环线首尾接缝走短边（对齐 MetroAndroid trackSlicePoints）。
- *  d>half 走逆时针短边（from→0, total→to）；-d>half 走顺时针短边（from→total, 0→to）。 */
+/**
+ * 里程区间切片：环线首尾接缝走短边（对齐 MetroAndroid trackSlicePoints）。
+ * 算法说明：环线站点分布在首尾相接的闭合轨道上，两站间的实际路径可能跨过 0/total 接缝。
+ *   记 d = toKm - fromKm，总长 total：
+ *   - d > total/2：逆时针方向跨度更短，走「fromKm → 0」再接「total → toKm」；
+ *   - -d > total/2：顺时针方向跨度更短，走「fromKm → total」再接「0 → toKm」；
+ *   - 其余情况直接线性切片；非环线始终线性切片。
+ * 注意：两条分段切片在接缝处各有一个端点（0 与 total 位置重合），拼接时用 slice(1) 去重。
+ * @param t 轨道几何
+ * @param fromKm 起始里程（km）
+ * @param toKm 终止里程（km）
+ * @param isLoop 该轨道是否属于环线
+ * @returns 沿轨道从 fromKm 到 toKm 的折线点列
+ */
 function sliceTrack(t: TrackGeo, fromKm: number, toKm: number, isLoop: boolean): [number, number][] {
   const total = t.total;
   const d = toKm - fromKm;
@@ -485,7 +568,21 @@ function sliceTrack(t: TrackGeo, fromKm: number, toKm: number, isLoop: boolean):
   return sliceLinear(t, fromKm, toKm);
 }
 
-/** 由 spans + 站序生成整线折线与可编辑站间段（B 样条控制点）。 */
+/**
+ * 由 spans + 站序生成整线折线与可编辑站间段（B 样条控制点）。
+ * 算法说明：
+ *   - 按站序构造相邻站对（环线补末站→首站的闭合段）；
+ *   - 每个站对查找 spans 中对应的里程区间，用 sliceTrack 从轨道切出该段折线；
+ *     若 span 记录方向与实际站序相反则翻转点列；
+ *   - 中间顶点经 Douglas–Peucker 抽稀（simplifyPath）后存入 LineSegment.pts 作为平滑曲线控制点；
+ *   - 无对应 span（如未来延伸段无轨道数据）时保留无 pts 的站间段，由渲染层按站点坐标兜底连接。
+ * @param tracks JSON 的 tracks 原始数组
+ * @param spans JSON 的 spans 原始数组（from/to/from_km/to_km/track）
+ * @param stationIds 该方向的完整站序
+ * @param isLoop 是否环线（决定接缝走短边与闭合段）
+ * @param typeOf 查某相邻站对建设方式（地上/地下/高架）的函数
+ * @returns geometry 为整线渲染折线；segments 为站间段台账（无有效站对时不返回该字段）
+ */
 function buildTrackGeometry(
   tracks: Record<string, unknown>[],
   spans: Record<string, unknown>[],
@@ -528,7 +625,10 @@ function buildTrackGeometry(
   return { geometry, segments: segments.length ? segments : undefined };
 }
 
-/** 解析交路（区间车）：[{ name, stations: [站名...] }]。 */
+/**
+ * 解析交路（区间车）：[{ name, stations: [站名...] }]。
+ * 过滤掉缺少名称或站序为空的条目；无有效交路时返回 undefined。
+ */
 function parseRoutings(d0: Record<string, unknown> | undefined): Routing[] | undefined {
   const arr = d0?.routings;
   if (!Array.isArray(arr) || !arr.length) return undefined;
@@ -541,15 +641,103 @@ function parseRoutings(d0: Record<string, unknown> | undefined): Routing[] | und
   return out.length ? out : undefined;
 }
 
+/**
+ * 取线路首末站名（用于方向起终点与换乘派生）。
+ * @param l 线路
+ * @returns [首站名, 末站名]；空站序时返回空字符串
+ */
 function lineEndpoints(l: Line): [string, string] {
   return [l.station_ids[0] ?? '', l.station_ids[l.station_ids.length - 1] ?? ''];
 }
 
-/** 由站 + 段生成渲染折线（segments 有控制点时用曲线采样，否则用 geometry / 站坐标直连）。 */
+// ---------- 线路几何生成与删除站点后的区间重连 ----------
+
+/**
+ * 删除站点后自动连接前后相邻站，并保留原线路几何。
+ *  把 `prev → name` 与 `name → next` 两段按原线形采样后拼接，抽稀成新段的转弯点，
+ *  其余区间完全不动，因此整条线路的轨道形状与删除前一致（不塌缩成 prev→next 直线）。
+ *  返回新的 segments；若原线路没有 segments 台账则返回 undefined。
+ * 算法说明：
+ *   1. 深拷贝 segments，避免修改入参；
+ *   2. 在环形站序中定位被删站 name 的前驱 prev 与后继 next（普通线路端点无两侧邻站时跳过）；
+ *   3. 分别对 prev→name、name→next 两段调用 curveLine 采样并按前进方向拼接；
+ *   4. simplifyPath 抽稀后取内部点作为新段 prev→next 的 pts，用 straight 逐点穿过以贴合原轨迹；
+ *   5. 用新段替换原两段并从台账中移除所有涉及 name 的残段。
+ * @param segs 原站间段台账；undefined 表示该线路没有台账
+ * @param ids 当前站序（含被删站）
+ * @param name 被删除的站名
+ * @param coordOf 按站名取坐标的函数（考虑每线平台坐标）
+ * @param isLoop 是否环线（环线任意站被删都要连接两侧邻站）
+ * @param epsilon 抽稀阈值（度），默认与导入轨道一致
+ * @returns 重连后的新 segments 数组；原台账不存在时返回 undefined
+ */
+export function reconnectSegmentsAfterStationRemoval(
+  segs: LineSegment[] | undefined,
+  ids: string[],
+  name: string,
+  coordOf: (station: string) => [number, number],
+  isLoop = false,
+  epsilon = SIMPLIFY_EPS,
+): LineSegment[] | undefined {
+  if (!segs) return undefined;
+  const out: LineSegment[] = segs.map((s) => ({
+    ...s,
+    pts: s.pts ? s.pts.map((p) => [p[0], p[1]] as [number, number]) : undefined,
+  }));
+  // 环线首尾站名相同时视为环形序列（去掉重复末站）；环线任一站被删都要连上两侧邻站
+  const ring = isLoop && ids.length > 2 && ids[0] === ids[ids.length - 1] ? ids.slice(0, -1) : ids;
+  const circular = isLoop;
+  const findSeg = (a: string, b: string): number =>
+    out.findIndex((s) => (s.a === a && s.b === b) || (s.a === b && s.b === a));
+  const sampleSeg = (seg: LineSegment, from: string, to: string): [number, number][] => {
+    const forward = seg.a === from && seg.b === to;
+    const pts = seg.pts ? (forward ? seg.pts : [...seg.pts].reverse()) : [];
+    return curveLine([coordOf(from), ...pts, coordOf(to)], seg.curve ?? 'smooth');
+  };
+
+  for (let i = 0; i < ring.length; i++) {
+    if (ring[i] !== name) continue;
+    const prev = i > 0 ? ring[i - 1] : circular ? ring[ring.length - 1] : undefined;
+    const next = i + 1 < ring.length ? ring[i + 1] : circular ? ring[0] : undefined;
+    if (!prev || !next || prev === name || next === name) continue;
+    const j1 = findSeg(prev, name);
+    const j2 = findSeg(name, next);
+    if (j1 < 0 || j2 < 0 || j1 === j2) continue;
+    const merged = sampleSeg(out[j1], prev, name).concat(sampleSeg(out[j2], name, next).slice(1));
+    const simplified = simplifyPath(merged, epsilon); // 与导入轨道同一抽稀精度，忠实保留原曲线
+    const inner = simplified.length > 2 ? simplified.slice(1, -1) : undefined;
+    const c1 = out[j1];
+    const c2 = out[j2];
+    const replacement: LineSegment = {
+      a: prev,
+      b: next,
+      // 有保留下来的几何点时用直线折线逐点穿过，最大程度贴合原轨道；否则沿用原线形
+      curve: inner?.length ? 'straight' : (c1.curve ?? c2.curve ?? 'smooth'),
+      ...(inner?.length ? { pts: inner } : {}),
+      ...(c1.type ?? c2.type ? { type: c1.type ?? c2.type } : {}),
+    };
+    const lo = Math.min(j1, j2);
+    const hi = Math.max(j1, j2);
+    out.splice(hi, 1);
+    out.splice(lo, 1, replacement);
+  }
+  return out.filter((s) => s.a !== name && s.b !== name);
+}
+
+/**
+ * 由站 + 段生成渲染折线（segments 有控制点时用曲线采样，否则用 geometry / 站坐标直连）。
+ * 算法说明：
+ *   - segments 已定义时以台账为准：逐段以「起点站坐标 + 转弯点 pts + 终点站坐标」为控制点调用 curveLine，
+ *     相邻段衔接处去掉重复的首点（curve.slice(1)），拼成整线折线；
+ *   - 站点坐标优先取该线的 platform_coords，缺省回退站点经纬度；
+ *   - 无 segments 时依次退回缓存的 geometry，最后按 station_ids 站序直连。
+ * @param l 线路
+ * @param stationMap 站名 → 站点映射
+ * @returns 整线渲染折线 [lon, lat][]；点数不足 2 时返回空数组
+ */
 export function lineGeometry(l: Line, stationMap: Map<string, Station>): [number, number][] {
   const segs = l.segments;
-  // 有区间台账（segments 已定义）时以 segments 为准：删中间站删空区间后应保持断开，
-  // 不再回落到旧 geometry 或按 station_ids 直连，避免把缺口两端重新连起来。
+  // 有区间台账（segments 已定义）时以 segments 为准；删中间站已重连前后站并保留原几何
   if (segs !== undefined) {
     if (!segs.length) return [];
     const coordOf = (name: string): [number, number] => {
@@ -575,7 +763,16 @@ export function lineGeometry(l: Line, stationMap: Map<string, Station>): [number
   });
 }
 
-/** 生成某条线路一个方向的站点序列（含 next 距离 km）。 */
+/**
+ * 生成某条线路一个方向的站点序列（含 next 距离 km）。
+ * next 为本站到下一站的沿轨道距离（保留 3 位小数），终点站为 null；dwell_time 由 JSON 约定占位为 null。
+ * @param project 所属项目（取 key_city）
+ * @param l 线路
+ * @param stationMap 站名 → 站点映射
+ * @param names 该方向的站序
+ * @param reverse 是否反向输出站序
+ * @returns 导出 JSON 所需的站点条目数组
+ */
 function directionStations(
   project: Project,
   l: Line,
@@ -600,6 +797,10 @@ function directionStations(
   });
 }
 
+/**
+ * 导出 JSON 的默认换乘类型表（同台 / 节点 / 站厅 / 通道 / 出站 / 暂缓等）及其标准步行耗时。
+ * MetroEditor 读取 transfers[].type 时依赖这些预置 id。
+ */
 function defaultTransferTypes(): Record<string, unknown>[] {
   return [
     { id: 'SAME', name: '同台换乘', time: 120, status: 'OPERATING', security_check: false },
@@ -614,6 +815,7 @@ function defaultTransferTypes(): Record<string, unknown>[] {
   ];
 }
 
+/** 取本地日期字符串 YYYY-MM-DD，用于导出 JSON 的 update_date 字段。 */
 function todayStr(): string {
   const d = new Date();
   const y = d.getFullYear();
@@ -622,10 +824,24 @@ function todayStr(): string {
   return `${y}-${m}-${day}`;
 }
 
-/** 把编辑器 Project 导出为 MetroEditor 兼容的完整 JSON。 */
+// ---------- 导出为 MetroEditor / MetroAndroid JSON ----------
+
+/**
+ * 把编辑器 Project 导出为 MetroEditor 兼容的完整 JSON。
+ * 算法说明：
+ *   1. 站点：为每站生成所属线路的起终点方向列表 lines、各线平台坐标 platform_coords，并回写状态与无障碍；
+ *   2. 线路：由 station_ids / future_stops / removed_stops 拆出现在与未来方向（各含正反两方向），
+ *      写入 segment_types、routings、express_stops，并以 lineGeometry 生成单轨 tracks 路径；
+ *   3. 换乘：保留显式 transfers 并去重，再为共享同一站点的线路两两自动派生站厅换乘；
+ *   4. 其余运营参数、票价、拥挤度等按 MetroEditor 默认结构补齐后输出。
+ * 注意：未设置的数值/数组字段会写入 MetroEditor 约定的默认值（如 open_year=2020、maxspeed=80）。
+ * @param p 编辑器项目
+ * @returns 可直接序列化落盘的完整地图 JSON 对象
+ */
 export function exportMetro(p: Project): Record<string, unknown> {
   const stationMap = new Map(p.stations.map((s) => [s.name, s]));
 
+  // 站点导出：所属线路方向、平台坐标、别名链接、状态与无障碍信息
   const stationsJson = p.stations.map((s) => {
     const linesList: { id: string; start: string; end: string }[] = [];
     const seen = new Set<string>();
@@ -663,6 +879,7 @@ export function exportMetro(p: Project): Record<string, unknown> {
     };
   });
 
+  // 线路导出：方向拆分（现在/未来、正向/反向）与轨道折线
   const linesJson: Record<string, Record<string, unknown>> = {};
   for (const l of p.lines) {
     // 站点状态（暂缓开通等）回写
@@ -783,6 +1000,8 @@ export function exportMetro(p: Project): Record<string, unknown> {
     }
   }
 
+  // 票价与拥挤度等顶层字段直接透传（缺省时使用 MetroEditor 默认阶梯票价）
+  // 票价默认采用 0-6km 2 元、6-12km 3 元、12-18km 4 元、18km 以上 5 元的阶梯价
   return {
     key_city: p.key_city,
     author: p.author || '小兔糖糖_OvO',
@@ -829,7 +1048,7 @@ export function exportMetro(p: Project): Record<string, unknown> {
     dwell_rules: [],
     speed_limits: [],
     special_line_rules: [],
-    virtual_transfers: [],
+    virtual_transfers: p.virtual_transfers ?? [],
     station_modes: [],
     depots: [],
     labels: [],
@@ -840,4 +1059,5 @@ export function exportMetro(p: Project): Record<string, unknown> {
   };
 }
 
+/** 重新导出模型类型，方便调用方仅从 metro 模块获取导入导出相关类型。 */
 export type { Line, Project, Station, Transfer };

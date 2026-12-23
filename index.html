@@ -1,12 +1,38 @@
 <!DOCTYPE html>
+<!-- 城轨图册 · 桌面主界面入口
+     结构：左侧侧栏（导航 #nav + 地图状态 / 未来线路开关）+ 主区（顶栏 #topbar + 内容 #content，功能页动态渲染）。
+     脚本入口：src/desktop/main.ts（Metro View 界面层，Electron 与浏览器开发模式共用）。 -->
 <html lang="zh-CN">
-  <head>
-    <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Metro Editor · 任意城市地铁线路编辑器</title>
-  </head>
-  <body>
-    <div id="app"></div>
-    <script type="module" src="/src/web/main.ts"></script>
-  </body>
+<head>
+  <meta charset="UTF-8" />
+  <title>城轨图册</title>
+  <link rel="icon" href="/icon.png" />
+  <link rel="stylesheet" href="/src/desktop/styles.css" />
+</head>
+<body>
+  <div id="app">
+    <aside id="sidebar">
+      <nav id="nav"></nav>
+      <div class="sidebar-foot">
+        <div id="statusMap">未加载地图</div>
+        <label class="mode-switch">
+          <input type="checkbox" id="futureToggle" />
+          <span>未来线路模式</span>
+        </label>
+      </div>
+    </aside>
+    <main id="main">
+      <header id="topbar">
+        <button class="icon-btn" id="menuBtn" title="菜单">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
+        </button>
+        <div id="pageTitle">查询</div>
+        <div class="topbar-right" id="topbarRight"></div>
+      </header>
+      <div id="content"></div>
+    </main>
+  </div>
+  <div id="toast" class="toast" hidden></div>
+  <script type="module" src="/src/desktop/main.ts"></script>
+</body>
 </html>

@@ -1,11 +1,22 @@
 // 导航（路径规划）测试：导入 MetroAndroid 数据，校验规划结果。
 // 运行：npx tsx scripts/test-planner.ts
+//
+// 模块职责：回归 src/shared/planner.ts 的 planRoute：同线直达、跨线换乘（含不同权重）、
+//           边界输入、环线、未来模式过滤，以及对齐 FareCalculator 的票价体系（特殊线路单独结算 + 计价系统累计）。
+// 运行环境：Node.js CLI 测试脚本；数据源为 MetroAndroid 的 北京地铁.json（硬编码路径，需本机存在）。
+// 退出码：有失败项时为 1，全部通过为 0。
 
 import { readFileSync } from 'node:fs';
 import { importMetro } from '../src/shared/metro';
 import { planRoute } from '../src/shared/planner';
 
 let failed = 0;
+/**
+ * 记录并打印一项断言结果；失败时累加计数器。
+ * @param name 检查项名称
+ * @param cond 断言是否成立
+ * @param detail 附加说明（可选）
+ */
 function check(name: string, cond: boolean, detail = ''): void {
   if (cond) {
     console.log(`  PASS  ${name}${detail ? ' — ' + detail : ''}`);
@@ -15,12 +26,14 @@ function check(name: string, cond: boolean, detail = ''): void {
   }
 }
 
+// 读取北京地铁原始数据并转换为共享 Project 模型
 const file = 'D:/Desktop/Workspace/MetroAndroid/app/src/main/assets/map/北京地铁.json';
 const raw = JSON.parse(readFileSync(file, 'utf8'));
 const p = importMetro(raw);
 console.log(`数据：${p.key_city} · ${p.stations.length} 站 · ${p.lines.length} 线\n`);
 
 // --- 1. 同线直达 ---
+// 只挑选「普通既有线路」：站数 >= 8、非未来线、无未来/已移除站点、非环线，再取站数最多的一条
 const normalLines = p.lines.filter(
   (l) => l.station_ids.length >= 8 && !l.is_future && !l.future_stops?.length && !l.removed_stops?.length && !l.is_loop,
 );
@@ -60,7 +73,7 @@ if (other) {
     check('票价合理', r.fare >= 2 && r.fare < 100, `¥${r.fare}`);
     console.log('      ' + r.segments.map((s) => `${s.lineName}[${s.from}→${s.to} ${s.minutes}min]`).join(' → '));
   }
-  // 不同权重都应得到结果
+  // 不同权重都应得到结果（few=少换乘、short=最短距离、cheap=最低票价）
   for (const w of ['few', 'short', 'cheap'] as const) {
     const rw = planRoute(p, end, oEnd, { weight: w });
     check(`权重 ${w} 可得结果`, !!rw, rw ? `${rw.minutes}min ${rw.distanceKm.toFixed(1)}km 换乘${rw.transfers} ¥${rw.fare}` : '');

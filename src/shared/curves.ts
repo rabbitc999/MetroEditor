@@ -4,21 +4,41 @@
 //   - smooth  ：夹紧均匀三次 B 样条（转弯点作控制柄，曲线不穿过转弯点，画大半径弯）
 //   - arc     ：直线 + 圆弧（转弯点圆弧倒角，半径自动取放得下的最大值）
 // 另提供 trackCurve（分段三次 Hermite，曲线穿过所有控制点）作为备用。
+// 模块职责：把少量控制点（站点 + 站间转弯点）离散化为可渲染的高密度折线。
+// 使用层：src/shared/metro.ts（导入还原、线段重连、折线渲染）、src/web 地图绘制与编辑器画线。
+// 关键约定：
+//   - 坐标 [lon, lat] 直接当作平面直角坐标处理（地铁尺度下误差可忽略）；
+//   - step 为采样步长（单位与坐标一致，即「度」），默认 CURVE_STEP ≈ 0.0004 度（约 44 m）；
+//   - 采样结果首点≈起点、末点=终点，中间点按步长均匀分布。
 
 import type { CurveMode } from './types';
 
+/** 平面坐标点 [lon, lat]（经纬度，度）。 */
 export type Pt = [number, number];
 
 /** 采样步长（度，约 44 m），用于曲线离散化。 */
 export const CURVE_STEP = 0.0004;
 
+// ---------- 基础向量与距离工具 ----------
+
+/** 两点欧氏距离（直接按经纬度差值计算）。 */
 const dist = (a: Pt, b: Pt): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+/** 向量归一化；零向量回退为 (1, 0) 避免除零。 */
 const unit = (x: number, y: number): Pt => {
   const l = Math.hypot(x, y) || 1;
   return [x / l, y / l];
 };
 
-/** 两点间直线采样（含终点，不含起点）。 */
+// ---------- 采样辅助：直线与圆弧 ----------
+
+/**
+ * 两点间直线采样（含终点，不含起点）。
+ * 按弧长以 step 为间隔均分，至少输出 1 个点。
+ * @param out 输出点数组（原地追加）
+ * @param A 线段起点
+ * @param B 线段终点
+ * @param step 采样步长（度）
+ */
 function arcLine(out: Pt[], A: Pt, B: Pt, step: number): void {
   const L = dist(A, B);
   if (L < 1e-9) return;
@@ -26,7 +46,18 @@ function arcLine(out: Pt[], A: Pt, B: Pt, step: number): void {
   for (let j = 1; j <= k; j++) out.push([A[0] + (B[0] - A[0]) * j / k, A[1] + (B[1] - A[1]) * j / k]);
 }
 
-/** 从 A 沿切线 tA 走一段圆弧到 B，返回终点切线。 */
+/**
+ * 从 A 沿切线 tA 走一段圆弧到 B，返回终点切线。
+ * 几何原理：圆弧过 A、B 且 A 点切线为 tA，可唯一确定圆心（位于 A 点切线法向上）
+ * 与半径 R = |AB|² / (2·|tA × AB|)；当切线几乎平行于 AB（|cross| 很小时）退化为直线段。
+ * 采样按圆心角 sweep 均分，至少 2 段。
+ * @param out 输出点数组（原地追加，不含 A、含 B）
+ * @param A 圆弧起点
+ * @param tA A 点单位切向量
+ * @param B 圆弧终点
+ * @param step 采样步长（度）
+ * @returns B 点处的单位切向量
+ */
 function arcTo(out: Pt[], A: Pt, tA: Pt, B: Pt, step: number): Pt {
   const cx = B[0] - A[0], cy = B[1] - A[1], c2 = cx * cx + cy * cy;
   if (c2 < 1e-12) return tA;
@@ -45,7 +76,17 @@ function arcTo(out: Pt[], A: Pt, tA: Pt, B: Pt, step: number): Pt {
   return [-Math.sin(ae) * sg, Math.cos(ae) * sg];
 }
 
-/** 分段三次 Hermite：曲线穿过所有控制点，切线取相邻弦方向的角平分线。 */
+// ---------- 线形算法 ----------
+
+/**
+ * 分段三次 Hermite：曲线穿过所有控制点，切线取相邻弦方向的角平分线。
+ * 算法说明：首点切线取第一条弦方向、末点取最后一条弦方向，中间点取前后两条弦单位向量之和的归一化方向；
+ * 每段按三次 Hermite 基函数（h00/h10/h01/h11）插值，切线长度取该段弦长 L，
+ * 因此曲线严格穿过每个控制点；仅两个控制点时退化为直线采样。
+ * @param ctrl 控制点序列（站坐标 + 转弯点），至少 2 个点才有曲线意义
+ * @param step 采样步长（度），默认 CURVE_STEP
+ * @returns 采样折线，含起点与终点
+ */
 export function trackCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   const n = ctrl.length;
   if (n < 2) return ctrl.map((p) => [p[0], p[1]]);
@@ -79,7 +120,13 @@ export function trackCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   return out;
 }
 
-/** de Boor 求值：夹紧均匀三次 B 样条在参数 u 处的点。 */
+/**
+ * de Boor 求值：夹紧均匀三次 B 样条在参数 u 处的点。
+ * 节点向量为夹紧形式（首尾各重复 4 次），u ∈ [0, m-4]；三次基（p=3）用 de Boor 递推求值。
+ * @param Q 控制点数组（至少 4 个）
+ * @param u 样条参数
+ * @returns 曲线在 u 处的坐标
+ */
 function bsplineAt(Q: Pt[], u: number): Pt {
   const m = Q.length, p = 3, nk = m - 3;
   const knot = (i: number): number => (i <= 3 ? 0 : i >= m ? nk : i - 3);
@@ -97,7 +144,17 @@ function bsplineAt(Q: Pt[], u: number): Pt {
   return d[p];
 }
 
-/** 平滑曲线（夹紧均匀三次 B 样条）：转弯点作控制柄，曲线过首尾、圆顺地绕过中间转弯点。 */
+/**
+ * 平滑曲线（夹紧均匀三次 B 样条）：转弯点作控制柄，曲线过首尾、圆顺地绕过中间转弯点。
+ * 算法说明：
+ *   - 中间转弯点直接作为 B 样条控制点；
+ *   - 为保证曲线过起点/终点且出发方向指向第一个转弯点，在两端各补一个距离端点 0.4×首段长度的「引导控制点」；
+ *   - 控制点总数 Q = n + 2，样条参数域为 [0, Q.length - 4]，按总控制折线长的 1.3 倍估算采样点数后均匀采样。
+ * 因此曲线不穿过中间转弯点（被「削圆」），仅首尾精确经过控制点；仅 2 点时退化为直线（Hermite）。
+ * @param ctrl 控制点序列（首尾为站点、中间为转弯点）
+ * @param step 采样步长（度），默认 CURVE_STEP
+ * @returns 采样折线，含起点与终点
+ */
 export function splineCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   const n = ctrl.length;
   if (n < 2) return ctrl.map((p) => [p[0], p[1]]);
@@ -123,7 +180,18 @@ export function splineCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   return out;
 }
 
-/** 圆弧线形：折线倒圆角，转弯点是相邻两段直线的交点，曲线切过它而不穿过它。 */
+/**
+ * 圆弧线形：折线倒圆角，转弯点是相邻两段直线的交点，曲线切过它而不穿过它。
+ * 算法说明：
+ *   1. 计算每段直线方向与总长，以及每个内部顶点的转角半角正切 tanH 与单位法向关系；
+ *   2. 统一半径 R 取所有段都放得下的最大值：R ≤ L_i / (tanH_i + tanH_{i+1})；
+ *   3. 顶点切线长 T = tanH × R，再按相邻段剩余长度做钳制，保证一段内两切点不重叠；
+ *   4. 逐顶点生成「直线到切点 A → 圆弧 A 到 B（arcTo）→ 继续直线」，最后接到终点。
+ * 每个转弯点被半径为 R 的圆弧替代，曲线不经过顶点本身。
+ * @param ctrl 控制点序列（首尾为站点、中间为转弯点）
+ * @param step 采样步长（度），默认 CURVE_STEP
+ * @returns 采样折线，含起点与终点
+ */
 export function arcCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   const n = ctrl.length;
   if (n < 2) return ctrl.map((p) => [p[0], p[1]]);
@@ -171,7 +239,15 @@ export function arcCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   return out;
 }
 
-/** 按线形生成采样折线。 */
+// ---------- 线形分发与选项 ----------
+
+/**
+ * 按线形生成采样折线。
+ * @param ctrl 控制点序列（首尾站点 + 中间转弯点）
+ * @param mode 线形：straight 折线直连 / smooth B 样条 / arc 圆弧倒角
+ * @param step 采样步长（度），默认 CURVE_STEP
+ * @returns 采样折线；控制点不足 2 个时原样返回拷贝
+ */
 export function curveLine(ctrl: Pt[], mode: CurveMode, step: number = CURVE_STEP): Pt[] {
   if (ctrl.length < 2) return ctrl.map((p) => [p[0], p[1]]);
   if (mode === 'smooth') return splineCurve(ctrl, step);
@@ -180,6 +256,7 @@ export function curveLine(ctrl: Pt[], mode: CurveMode, step: number = CURVE_STEP
   return ctrl.map((p) => [p[0], p[1]]);
 }
 
+/** 线形选项列表（供界面下拉框与属性面板使用的中文名称表）。 */
 export const CURVE_MODES: { id: CurveMode; name: string }[] = [
   { id: 'straight', name: '直线' },
   { id: 'smooth', name: '平滑' },

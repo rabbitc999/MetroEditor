@@ -2,6 +2,13 @@
    Metro Editor · 界面样式
    设计系统取自「城市与地铁」(city-and-metro)：毛玻璃 HUD、
    pill、seg-ctl、btn、tag、badge，全屏地图 + 浮动面板。
+
+   适用：src/web 下线路编辑器（editor.html / index.html）及其嵌入 iframe 的界面；
+   主题：浅色，主色 --accent #2f6fa8、辅助 --teal #2a9d8f，圆角 14px。
+   章节：变量与基础排版 → 毛玻璃/标签 → 按钮/分段/图标按钮 → 顶部 HUD 与搜索框
+        → 左右侧边面板 → 信息卡片/内联编辑 → 列表 → 底部状态栏 → 搜索下拉
+        → 模态框与应用内确认框 → Toast → Leaflet 控件与标记 → 线网简图预览。
+   注意：桌面壳页面样式在 src/desktop/styles.css，地图 iframe 样式在 src/desktop/map/map.css。
    ============================================================ */
 :root {
   color-scheme: light;
@@ -39,6 +46,7 @@
   --spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 }
 
+/* ---------- 基础排版、表单元素与通用工具类（.hidden/.muted/.small 等） ---------- */
 * { box-sizing: border-box; }
 html, body {
   margin: 0;
@@ -56,6 +64,7 @@ input, textarea, select, [contenteditable]:not([contenteditable="false"]) { -web
 button { font-family: inherit; font-size: inherit; color: inherit; }
 input, select, textarea { font-family: inherit; font-size: 13px; color: var(--text); background: var(--surface-solid); }
 
+/* ---------- 全屏地图容器 ---------- */
 #map { position: fixed; inset: 0; z-index: 0; display: block; touch-action: none; background: #dfe7ef; }
 
 .hidden { display: none !important; }
@@ -149,6 +158,10 @@ kbd {
 .cluster { display: flex; align-items: center; gap: 3px; padding: 5px; flex: none; }
 .citybar { gap: 6px; padding-right: 7px; }
 .actions { gap: 2px; }
+/* 嵌入 Metro View 窗口时，顶部操作由宿主顶栏提供，编辑器只保留搜索框 */
+#hudTop.embedded .actions { display: none !important; }
+#hudTop.embedded { padding-left: 52px; }
+#hudTop.embedded .searchbox { max-width: 360px; }
 
 .brand {
   width: 44px; height: 44px; border-radius: 13px; background: var(--grad);
@@ -240,6 +253,21 @@ kbd {
 .station-chain a.rem { opacity: 0.5; color: var(--bad); text-decoration: line-through; }
 .btn-row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 12px; }
 
+/* ---------- 内联编辑框（重命名 / 改色，不弹窗） ---------- */
+.inline-editor {
+  background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 12px;
+  padding: 10px 12px; margin-top: 8px; display: flex; flex-direction: column; gap: 8px;
+}
+.inline-editor .inline-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.inline-editor label { color: var(--muted); font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+.inline-editor input[type="text"], .inline-editor input[type="color"] {
+  border: 1px solid var(--line-strong); border-radius: 8px; padding: 5px 8px;
+  outline: none; background: var(--surface-solid); font-size: 13px;
+}
+.inline-editor input[type="text"]:focus { border-color: var(--accent); }
+.inline-editor input[type="color"] { width: 34px; height: 28px; padding: 2px; cursor: pointer; }
+.inline-editor .inline-error { color: var(--bad); font-size: 12px; }
+
 /* ---------- 列表 ---------- */
 .list { display: flex; flex-direction: column; }
 .list-item {
@@ -317,6 +345,31 @@ kbd {
 .btn-close:hover { color: var(--text); }
 .row { display: flex; align-items: center; gap: 8px; }
 .grow { flex: 1; min-width: 0; }
+
+/* ---------- 应用内表单 / 确认框（替代原生弹窗） ---------- */
+.dlg-overlay {
+  position: fixed; inset: 0; z-index: 2800; background: rgba(23, 38, 61, 0.38);
+  display: flex; align-items: center; justify-content: center; backdrop-filter: blur(2px);
+}
+.dlg-box {
+  width: 380px; max-width: 92vw; background: var(--surface-solid);
+  border: 1px solid var(--line-strong); border-radius: 14px; box-shadow: var(--shadow);
+  overflow: hidden;
+}
+.dlg-head { padding: 13px 16px; font-weight: 700; font-size: 15px; border-bottom: 1px solid var(--line); }
+.dlg-body { padding: 14px 16px; display: flex; flex-direction: column; gap: 10px; }
+.dlg-field { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: var(--muted); }
+.dlg-field input[type="text"] {
+  width: 100%; border: 1px solid var(--line-strong); border-radius: 8px;
+  padding: 7px 10px; outline: none; font-size: 13px; color: var(--text);
+}
+.dlg-field input[type="text"]:focus { border-color: var(--accent); }
+.dlg-color { display: flex; align-items: center; gap: 8px; }
+.dlg-color input[type="color"] { width: 36px; height: 32px; padding: 2px; border: 1px solid var(--line-strong); border-radius: 8px; cursor: pointer; flex: none; }
+.dlg-color input[type="text"] { flex: 1; min-width: 0; }
+.dlg-error { color: var(--bad); font-size: 12px; }
+.dlg-msg { color: var(--text); font-size: 13px; line-height: 1.6; }
+.dlg-foot { padding: 10px 16px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 8px; background: var(--surface-2); }
 
 /* ---------- Toast ---------- */
 .toast {
