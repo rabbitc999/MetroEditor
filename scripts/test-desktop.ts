@@ -55,6 +55,19 @@ const rs = P.plan(sh, '人民广场', '陆家嘴', { weight: 'fast' })[0];
 check('上海 人民广场→陆家嘴', !!rs && rs.path.length > 1,
   rs ? rs.minutes + ' 分钟 / ' + rs.distance.toFixed(1) + ' km' : '不可达');
 
+// 广州 14 号线在新和分岔：太平→朱村必须在 新和 换镇龙方向 14 号线，再在 镇龙 换 21 号线
+const gz = D.create(JSON.parse(fs.readFileSync(path.join(dir, '广州地铁.json'), 'utf8')), false);
+const rg = P.plan(gz, '太平', '朱村', { weight: 'fast' })[0];
+const gzSegs = rg ? rg.segments.map((s: any) => s.lineId + ':' + s.from + '>' + s.to).join(' | ') : '';
+check('广州 太平→朱村 支线换乘', !!rg && rg.transfers === 2
+  && rg.segments.length === 3
+  && rg.segments[0].from === '太平' && rg.segments[0].to === '新和' && rg.segments[0].lineId === 'G14'
+  && rg.segments[1].from === '新和' && rg.segments[1].to === '镇龙' && rg.segments[1].lineId === 'G14'
+  && rg.segments[2].from === '镇龙' && rg.segments[2].to === '朱村' && rg.segments[2].lineId === 'G21',
+  rg ? rg.minutes + ' 分钟 / ' + rg.transfers + ' 换乘 / ' + gzSegs : '不可达');
+const branchTransfer = D.transferDetail(gz, '新和', 'G14', 'G14', 'G14#0', 'G14#1');
+check('同线换交路计入换乘耗时', branchTransfer.seconds > 0, branchTransfer.seconds + ' 秒');
+
 const srcDir = path.join(ROOT, 'src', 'desktop');
 for (const entry of ['index.html', 'editor.html', 'map.html']) {
   check('入口存在 ' + entry, fs.existsSync(path.join(ROOT, entry)));

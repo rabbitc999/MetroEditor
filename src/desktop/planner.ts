@@ -9,15 +9,16 @@
  * 依赖：./data 的 MetroData（可见方向、在建站展开、换乘耗时、虚拟换乘、间隔、拥挤度、票价）。
  *
  * 图与状态模型说明：
- * - 节点 ID 由 `站名@@线路ID` 组成（nodeId），同一物理站在不同线路上是不同节点，
- *   这样“换乘”就变成节点之间的跳转边，便于把换乘耗时/次数计入状态；
+ * - 节点 ID 由 `站名@@服务ID` 组成（nodeId），服务 ID 为「线路#交路」，同一物理站在不同线路或
+ *   同一线路的不同支线/交路上都是不同节点（如广州 14 号线在新和分岔），这样换乘就变成节点之间的
+ *   跳转边，便于把换乘耗时/次数计入状态，也避免未经换乘直接跨支线续乘；
  * - 边分三类：
- *   1) 乘车边（ride）：同一线路相邻两站的普速边，双向登记，记录里程 distance、耗时 seconds、
- *      方向键 dirKey 与该方向该时段的拥挤惩罚 crowdPenalty；
- *   2) 站内换乘边：同站从当前线路切到其它停靠线路，不移动站名，transfers+1，计入 transferSeconds；
+ *   1) 乘车边（ride）：同一服务相邻两站的普速边，双向登记，记录里程 distance、耗时 seconds、
+ *      线路 lineId、服务 serviceId、方向键 dirKey 与该方向该时段的拥挤惩罚 crowdPenalty；
+ *   2) 站内换乘边：同站从当前服务切到其它停靠服务（含同线换交路），不移动站名，transfers+1，计入 transferSeconds；
  *   3) 虚拟换乘边（isVirtual）：异名站之间出站换乘（步行/公交），通过 virtualOption 取得某方式耗时，
- *      到达目标站的全部线路，transfers+1、stops+1，作为一段特殊的“WALK / BUS”边记录在 edges 中；
- * - 搜索状态字段：station（所在站）、lineId（所在线路）、seconds（累计秒）、distance（累计 km）、
+ *      到达目标站的全部服务，transfers+1、stops+1，作为一段特殊的“WALK / BUS”边记录在 edges 中；
+ * - 搜索状态字段：station（所在站）、lineId（所在线路）、serviceId（所在交路服务）、seconds（累计秒）、distance（累计 km）、
  *   transfers（换乘次数）、fare（预留）、stops（站数）、crowd（累计拥挤惩罚）、
  *   path（经过的站名序列）、edges（经过的边序列，用于回溯分段）、nodes（经过的节点 ID 序列）。
  */
@@ -73,55 +74,97 @@ class Heap {
 // ---------- 图构建 ----------
 
 /**
- * 生成搜索状态节点 ID：站名与线路 ID 拼接，使“同站不同线路”成为不同节点。
+ * 生成搜索状态节点 ID：站名与服务 ID（线路#交路）拼接，使“同站不同线路/不同交路”成为不同节点。
  * @param {string} station 站名
- * @param {string} lineId 线路 ID
+ * @param {string} serviceId 服务 ID（兼容传入纯线路 ID）
  * @return {string} 节点 ID
  */
-function nodeId(station: any, lineId: any) {
-  return station + '@@' + (lineId || '');
+function nodeId(station: any, serviceId: any) {
+  return station + '@@' + (serviceId || '');
 }
 
 /**
- * 构建乘车图：遍历可见方向生成相邻站点的双向乘车边，并记录每站停靠的线路。
+ * 把同线可见方向按站间区间集合归并为交路/支线服务（service = 线路#交路）。
+ * 正反方向的区间集合一致（Jaccard >= 0.9）归为同一交路；分岔支线区间不同则拆成不同服务，
+ * 使乘客在分岔站（如广州 14 号线新和站）必须显式换乘，而不能当作一列车直接跨支线通过。
+ * @param {object} data MetroData 派生数据
+ * @return {{services: Map<string, {lineId:string}>, dirService: Map<string, string>}} 服务索引与方向->服务映射
+ */
+function buildBranches(data: any) {
+  const services = new Map();
+  const dirService = new Map();
+  for (const lineId of Object.keys(data.raw.lines || {})) {
+    const groups: Array<{ rep: Set<string>; keys: string[] }> = [];
+    for (const dir of D.visibleDirections(data, lineId)) {
+      const key = D.dirKey(lineId, dir);
+      const list = D.openStations(dir).stations;
+      const edges = new Set<string>();
+      for (let i = 0; i + 1 < list.length; i++) edges.add(D.pairKey(list[i].name, list[i + 1].name));
+      if (dir.is_loop && list.length > 1) edges.add(D.pairKey(list[list.length - 1].name, list[0].name));
+      let g = groups.find((x) => {
+        const union = new Set([...x.rep, ...edges]);
+        if (!union.size) return true;
+        let inter = 0;
+        for (const e of edges) if (x.rep.has(e)) inter++;
+        return inter / union.size >= 0.9;
+      });
+      if (!g) {
+        g = { rep: edges, keys: [] };
+        groups.push(g);
+      }
+      g.keys.push(key);
+    }
+    groups.forEach((g, idx) => {
+      const serviceId = lineId + '#' + idx;
+      services.set(serviceId, { lineId });
+      for (const key of g.keys) dirService.set(key, serviceId);
+    });
+  }
+  return { services, dirService };
+}
+
+/**
+ * 构建乘车图：遍历可见方向生成相邻站点的双向乘车边，并记录每站停靠的服务（线路#交路）。
  * 运行耗时按里程/速度 + 停站时间估算，并把拥挤倍率折算为惩罚。
  * @param {object} data MetroData 派生数据
  * @param {object} [opts] 选项：excludeSpecial 排除特殊线，minutes 指定出发时刻
- * @return {{ride: Map<string, Array>, linesAt: Map<string, Set>}} 邻接表 ride 与站点->线路集合 linesAt
+ * @return {{ride: Map<string, Array>, linesAt: Map<string, Set>, services: Map}} 邻接表、站点->服务集合与服务索引
  */
 function buildGraph(data: any, opts: any) {
   const excludeSpecial = !!(opts && opts.excludeSpecial);
   const minutes = opts && opts.minutes != null ? opts.minutes : D.minutesNow();
   const lines = data.raw.lines || {};
+  const { services, dirService } = buildBranches(data);
   const ride = new Map();
   const linesAt = new Map();
 
   /**
-   * 向乘车图写入一条无向乘车边（同时登记两端站点停靠的线路）。
+   * 向乘车图写入一条无向乘车边（同时登记两端站点停靠的服务）。
    * @param {string} a 起点站名
    * @param {string} b 终点站名
    * @param {string} lineId 线路 ID
+   * @param {string} serviceId 服务 ID（线路#交路）
    * @param {string} dirKey 方向键
    * @param {number} distance 区间里程（km）
    * @param {number} seconds 运行耗时（秒）
    * @param {boolean} special 是否特殊线路
    * @param {number} crowdPenalty 拥挤惩罚
    */
-  function addRide(a: any, b: any, lineId: any, dirKey: any, distance: any, seconds: any, special: any, crowdPenalty: any) {
+  function addRide(a: any, b: any, lineId: any, serviceId: any, dirKey: any, distance: any, seconds: any, special: any, crowdPenalty: any) {
     if (!a || !b || a === b || !(distance > 0)) return;
     if (excludeSpecial && special) return;
-    const k1 = nodeId(a, lineId), k2 = nodeId(b, lineId);
+    const k1 = nodeId(a, serviceId), k2 = nodeId(b, serviceId);
     if (!ride.has(k1)) ride.set(k1, []);
     if (!ride.has(k2)) ride.set(k2, []);
     // 无向乘车边：两端各存一条方向相反的边，便于从任一节点沿线路“前进”。
-    const edge = { to: b, from: a, lineId, dirKey, distance, seconds, crowdPenalty: crowdPenalty || 0 };
+    const edge = { to: b, from: a, lineId, serviceId, dirKey, distance, seconds, crowdPenalty: crowdPenalty || 0 };
     ride.get(k1).push(edge);
     ride.get(k2).push(Object.assign({}, edge, { to: a, from: b }));
-    // 同步登记两站停靠的线路集合，供换乘/虚拟换乘扩展候选线路。
+    // 同步登记两站停靠的服务集合，供换乘/虚拟换乘扩展候选服务。
     if (!linesAt.has(a)) linesAt.set(a, new Set());
     if (!linesAt.has(b)) linesAt.set(b, new Set());
-    linesAt.get(a).add(lineId);
-    linesAt.get(b).add(lineId);
+    linesAt.get(a).add(serviceId);
+    linesAt.get(b).add(serviceId);
   }
 
   // 逐条线路、逐个可见方向展开相邻站区间；环线补上末站回首站的闭合区间。
@@ -134,6 +177,7 @@ function buildGraph(data: any, opts: any) {
     const dwell = Number((data.raw.operation_params || {}).dwell_time || 45);
     for (const dir of D.visibleDirections(data, lineId)) {
       const key = D.dirKey(lineId, dir);
+      const serviceId = dirService.get(key) || lineId;
       const factor = D.crowdFactor(data, key, minutes);
       const crowdPenalty = factor > 1 ? factor - 1 : 0;
       const list = D.openStations(dir).stations;
@@ -141,17 +185,17 @@ function buildGraph(data: any, opts: any) {
         const a = list[i], b = list[i + 1];
         const km = Number(a.next || 0);
         const seconds = Math.round(km / speed * 3600 + dwell);
-        addRide(a.name, b.name, lineId, key, km, seconds, special, crowdPenalty);
+        addRide(a.name, b.name, lineId, serviceId, key, km, seconds, special, crowdPenalty);
       }
       if (dir.is_loop && list.length > 1) {
         const last = list[list.length - 1];
         const km = Number(last.next || 0);
         const seconds = Math.round(km / speed * 3600 + dwell);
-        addRide(last.name, list[0].name, lineId, key, km, seconds, special, crowdPenalty);
+        addRide(last.name, list[0].name, lineId, serviceId, key, km, seconds, special, crowdPenalty);
       }
     }
   }
-  return { ride, linesAt };
+  return { ride, linesAt, services };
 }
 
 // ---------- 代价函数 ----------
@@ -206,19 +250,20 @@ function search(data: any, start: any, end: any, opts: any) {
   const graph = buildGraph(data, opts);
   if (!graph.linesAt.has(start) || !graph.linesAt.has(end)) return null;
 
-  // 进站时间作为基础耗时；每个起点线路各建一个初始状态，等待时间取发车间隔的一半。
+  // 进站时间作为基础耗时；每个起点服务（线路#交路）各建一个初始状态，等待时间取发车间隔的一半。
   const entry = Number((data.raw.operation_params || {}).entry_time || 120);
   const best = new Map();
   const heap = new Heap();
-  const startLines = Array.from(graph.linesAt.get(start));
-  for (const lineId of startLines) {
+  const startServices = Array.from(graph.linesAt.get(start));
+  for (const serviceId of startServices) {
+    const lineId = (graph.services.get(serviceId) || {}).lineId || serviceId;
     const wait = D.headwaySeconds(data, lineId, opts.minutes) / 2;
     const state = {
-      station: start, lineId, seconds: entry + wait, distance: 0,
+      station: start, lineId, serviceId, seconds: entry + wait, distance: 0,
       transfers: 0, fare: 0, stops: 1, crowd: 0,
-      path: [start], edges: [], nodes: [nodeId(start, lineId)]
+      path: [start], edges: [], nodes: [nodeId(start, serviceId)]
     };
-    const id = nodeId(start, lineId);
+    const id = nodeId(start, serviceId);
     best.set(id, state);
     heap.push({ id, cost: costOf(state, weight) });
   }
@@ -233,10 +278,10 @@ function search(data: any, start: any, end: any, opts: any) {
     if (!state || cur.cost > costOf(state, weight) + 1e-6) continue;
     if (state.station === end) { goal = state; break; }
 
-    // 乘车：沿当前线路的边前进，累加耗时/里程/站数/拥挤惩罚。
+    // 乘车：沿当前服务的边前进，累加耗时/里程/站数/拥挤惩罚。
     for (const edge of graph.ride.get(cur.id) || []) {
       const next = {
-        station: edge.to, lineId: state.lineId,
+        station: edge.to, lineId: state.lineId, serviceId: edge.serviceId,
         seconds: state.seconds + edge.seconds,
         distance: state.distance + edge.distance,
         transfers: state.transfers, fare: state.fare,
@@ -244,9 +289,9 @@ function search(data: any, start: any, end: any, opts: any) {
         crowd: (state.crowd || 0) + (edge.crowdPenalty || 0),
         path: state.path.concat([edge.to]),
         edges: state.edges.concat([edge]),
-        nodes: state.nodes.concat([nodeId(edge.to, state.lineId)])
+        nodes: state.nodes.concat([nodeId(edge.to, edge.serviceId)])
       };
-      const id = nodeId(edge.to, state.lineId);
+      const id = nodeId(edge.to, edge.serviceId);
       const old = best.get(id);
       if (!old || costOf(next, weight) < costOf(old, weight) - 1e-6) {
         best.set(id, next);
@@ -254,13 +299,14 @@ function search(data: any, start: any, end: any, opts: any) {
       }
     }
 
-    // 站内换乘：同站切换到其它停靠线路，换乘次数 +1 并计入换乘耗时。
+    // 站内换乘：同站切换到其它停靠服务（含同线不同支线/交路），换乘次数 +1 并计入换乘耗时。
     if (state.transfers < maxTransfers) {
       for (const other of graph.linesAt.get(state.station) || []) {
-        if (other === state.lineId) continue;
-        const sec = D.transferSeconds(data, state.station, state.lineId, other);
+        if (other === state.serviceId) continue;
+        const toLine = (graph.services.get(other) || {}).lineId || other;
+        const sec = D.transferSeconds(data, state.station, state.lineId, toLine, state.serviceId, other);
         const next = {
-          station: state.station, lineId: other,
+          station: state.station, lineId: toLine, serviceId: other,
           seconds: state.seconds + sec, distance: state.distance,
           transfers: state.transfers + 1, fare: state.fare,
           stops: state.stops, crowd: state.crowd || 0,
@@ -276,7 +322,7 @@ function search(data: any, start: any, end: any, opts: any) {
       }
       // 虚拟换乘（异名站出站换乘，可选步行 / 公交等方式）
       // 遍历图中所有站名，查询当前站到异名站是否存在虚拟换乘规则；
-      // 命中后构造一条 isVirtual 边（lineId 记为 BUS / WALK），并连接到目标站的全部线路。
+      // 命中后构造一条 isVirtual 边（lineId 记为 BUS / WALK），并连接到目标站的全部服务。
       const names = Array.from(graph.linesAt.keys());
       for (const other of names) {
         const vt = D.virtualOption(data, state.station, other, virtualMode);
@@ -286,16 +332,17 @@ function search(data: any, start: any, end: any, opts: any) {
           seconds: vt.seconds, from: state.station, to: other,
           lineId: vt.mode === 'bus' ? 'BUS' : 'WALK',
         };
-        for (const lineId of graph.linesAt.get(other)) {
+        for (const sid of graph.linesAt.get(other)) {
+          const lineId = (graph.services.get(sid) || {}).lineId || sid;
           const next = {
-            station: other, lineId,
+            station: other, lineId, serviceId: sid,
             seconds: state.seconds + vt.seconds, distance: state.distance,
             transfers: state.transfers + 1, fare: state.fare,
             stops: state.stops + 1, crowd: state.crowd || 0,
             path: state.path.concat([other]), edges: state.edges.concat([vtEdge]),
-            nodes: state.nodes.concat([nodeId(other, lineId)])
+            nodes: state.nodes.concat([nodeId(other, sid)])
           };
-          const id = nodeId(other, lineId);
+          const id = nodeId(other, sid);
           const old = best.get(id);
           if (!old || costOf(next, weight) < costOf(old, weight) - 1e-6) {
             best.set(id, next);
@@ -322,7 +369,7 @@ function search(data: any, start: any, end: any, opts: any) {
 function finish(data: any, state: any, opts: any) {
   const edges = state.edges;
   const segments = [];
-  // 步骤一：沿边序列分段。虚拟换乘边独立成段；同线路的连续乘车边合并入上一段。
+  // 步骤一：沿边序列分段。虚拟换乘边独立成段；同一服务（线路+交路）的连续乘车边合并入上一段。
   for (const e of edges) {
     if (e.isVirtual) {
       const lines = e.lines || [];
@@ -339,13 +386,15 @@ function finish(data: any, state: any, opts: any) {
       continue;
     }
     const last = segments[segments.length - 1];
-    if (last && last.lineId === e.lineId) {
+    if (last && !last.isVirtual && last.serviceId === e.serviceId) {
+      last.to = e.to;
       last.stations.push(e.to);
       last.distance += e.distance;
       last.seconds += e.seconds;
     } else {
       segments.push({
         lineId: e.lineId,
+        serviceId: e.serviceId,
         lineName: (data.raw.lines[e.lineId] || {}).name || e.lineId,
         color: (data.raw.lines[e.lineId] || {}).color || '#12B7F5',
         from: e.from, to: e.to, stations: [e.from, e.to],

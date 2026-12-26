@@ -358,8 +358,8 @@ function stationDirections(data: any, stationName: any, future?: any) {
  * @param {string} toLine 目标线路 ID
  * @return {number} 换乘耗时（秒）
  */
-function transferSeconds(data: any, station: any, fromLine: any, toLine: any) {
-  return transferDetail(data, station, fromLine, toLine).seconds;
+function transferSeconds(data: any, station: any, fromLine: any, toLine: any, fromService?: any, toService?: any) {
+  return transferDetail(data, station, fromLine, toLine, fromService, toService).seconds;
 }
 
 /**
@@ -505,14 +505,18 @@ function crowdFactor(data: any, directionKey: any, minutes?: any) {
  * @param {string} toLine 目标线路 ID
  * @return {{seconds:number, type:string, name:string, status:string, outStation:boolean}} 换乘信息
  */
-function transferDetail(data: any, station: any, fromLine: any, toLine: any) {
-  if (fromLine === toLine) {
+function transferDetail(data: any, station: any, fromLine: any, toLine: any, fromService?: any, toService?: any) {
+  if (fromLine === toLine && fromService === toService) {
     return { seconds: 0, type: '同线', status: 'OPERATING', name: '站内换乘' };
   }
   // 无显式规则时：回退到换乘类型耗时，再回退到运营参数 inner_transfer_time（默认 5 分钟）。
   const direct = data.transferRules.get(station + '|' + pairKey(fromLine, toLine));
   const type = direct ? data.transferTypes.get(direct.type) : null;
   const fallback = Number((data.raw.operation_params || {}).inner_transfer_time || 300);
+  // 同线不同交路/支线换乘（如广州 14 号线在新和换镇龙方向）：乘客需下车换车，按站内换乘耗时计。
+  if (fromLine === toLine) {
+    return { seconds: fallback, type: '同线换交路', status: 'OPERATING', name: '站内换乘' };
+  }
   const seconds = direct && Number(direct.time) > 0
     ? Number(direct.time)
     : (data.typeTimes.get(direct && direct.type) || fallback);

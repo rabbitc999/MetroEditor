@@ -9,6 +9,15 @@ if (-not (Test-Path -LiteralPath 'node_modules')) {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 }
 
+# npm 11 的 allow-scripts 可能拦截 electron 安装脚本，补装缺失的 Electron 二进制
+$electronInstall = Join-Path $PSScriptRoot 'node_modules\electron\install.js'
+$electronExe = Join-Path $PSScriptRoot 'node_modules\electron\dist\electron.exe'
+if ((Test-Path -LiteralPath $electronInstall) -and -not (Test-Path -LiteralPath $electronExe)) {
+    Write-Host '==> 安装 Electron 运行时...'
+    node $electronInstall
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+}
+
 if ($args.Count -gt 0 -and $args[0] -ceq '--browser') {
     if (-not (Test-Path -LiteralPath 'dist\index.html')) {
         npm run build

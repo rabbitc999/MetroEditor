@@ -96,11 +96,16 @@ function render(content: HTMLElement, ctx: PageContext) {
     if (i < result.segments.length - 1 && !seg.isVirtual && !result.segments[i + 1].isVirtual) {
       const next = result.segments[i + 1];
       const station = seg.stations[seg.stations.length - 1];
-      const detail = D.transferDetail(ctx.data, station, seg.lineId, next.lineId);
+      const detail = D.transferDetail(ctx.data, station, seg.lineId, next.lineId, seg.serviceId, next.serviceId);
+      // 同线换交路/支线时标明目的方向（如「14号线（开往 镇龙）」），避免只看到「14号线 → 14号线」。
+      const sameLineBranch = seg.lineId === next.lineId && seg.serviceId !== next.serviceId;
+      const dir = sameLineBranch && (ctx.data.raw.lines[next.lineId]?.direction || [])
+        .find((d: any) => D.dirKey(next.lineId, d) === next.dirKey);
+      const toName = next.lineName + (sameLineBranch && dir && dir.end ? '（开往 ' + dir.end + '）' : '');
       const walkText = detail.outStation ? '出站换乘' : '站内步行';
       node.appendChild(UI.el('div', {
         class: 'small', style: { color: '#C96A1E', marginTop: '8px' },
-        text: '换乘：' + station + '，' + seg.lineName + ' → ' + next.lineName +
+        text: '换乘：' + station + '，' + seg.lineName + ' → ' + toName +
           '（' + (detail.name || detail.type) + ' · ' + walkText + '约 ' +
           Math.round(detail.seconds / 60) + ' 分钟）'
       }));

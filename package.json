@@ -32,5 +32,8 @@
     "tsx": "^4.19.2",
     "typescript": "^5.5.4",
     "vite": "^5.4.8"
+  },
+  "allowScripts": {
+    "electron@45.6.1": true
   }
 }
