@@ -68,6 +68,43 @@ check('广州 太平→朱村 支线换乘', !!rg && rg.transfers === 2
 const branchTransfer = D.transferDetail(gz, '新和', 'G14', 'G14', 'G14#0', 'G14#1');
 check('同线换交路计入换乘耗时', branchTransfer.seconds > 0, branchTransfer.seconds + ' 秒');
 
+// ---------- 与 MetroAndroid 同步：删除 12/13 号线短区间、补齐三城暂缓站 ----------
+const removedShortDirs = ['G12_0', 'G12_1', 'G12_2', 'G12_3', 'G13_0', 'G13_1'];
+const gzDirIds = new Set<string>([
+  ...(gz.raw.lines.G12.direction || []).map((d: any) => d.id),
+  ...(gz.raw.lines.G13.direction || []).map((d: any) => d.id),
+]);
+check('广州 12/13 号线短区间已删除',
+  removedShortDirs.every(id => !gzDirIds.has(id))
+  && !gz.crowdRules.some((r: any) => removedShortDirs.includes(r.dirKey.split('|')[1])),
+  '保留方向 ' + Array.from(gzDirIds).join(','));
+
+const pendingCases: Array<[any, string, string, string, string, string[]]> = [
+  [gz, '广州', '美的大道', '燕山', '洪圣沙', ['G7']],
+  [D.create(JSON.parse(fs.readFileSync(path.join(dir, '北京地铁.json'), 'utf8')), false), '北京', '善各庄', '张郭庄', '高家园', ['B14']],
+  [sh, '上海', '封浜', '桂桥路', '龙居路', ['S14']],
+];
+for (const [data, city, a, b, pending, lines] of pendingCases) {
+  const st = data.stationByName.get(pending);
+  const rulePending = st && lines.every((lid) =>
+    st.lines.some((l: any) => l.id === lid && l.status === 'pending'));
+  const dirPending = lines.every((lid) =>
+    Object.entries(data.raw.lines || {}).some(([id, lo]: any) => id === lid &&
+      (lo.direction || []).some((d: any) =>
+        (d.station || []).some((s: any) => s.name === pending && s.status === 'pending'))));
+  const r = P.plan(data, a, b, { weight: 'fast' })[0];
+  check(city + ' 暂缓站 ' + pending + ' 两处同标且不参与规划',
+    !!rulePending && !!dirPending && !!r && r.path.indexOf(pending) < 0,
+    r ? r.minutes + ' 分钟 / ' + r.path.length + ' 站' : '不可达');
+}
+// 广州火车站仅 G11 / G14 暂缓，G2 / G5 / G22 仍可正常到达，故按线路段校验
+const toGzStation = P.plan(gz, '太平', '广州火车站', { weight: 'fast' })[0];
+check('广州火车站 G11/G14 暂缓且 G14 不载客至该站',
+  !!toGzStation
+  && ['G11', 'G14'].every(lid => gz.stationByName.get('广州火车站').lines.some((l: any) => l.id === lid && l.status === 'pending'))
+  && !toGzStation.segments.some((s: any) => s.lineId === 'G14' && s.stations.indexOf('广州火车站') >= 0),
+  toGzStation ? toGzStation.segments.map((s: any) => s.lineId).join(' → ') : '不可达');
+
 const srcDir = path.join(ROOT, 'src', 'desktop');
 for (const entry of ['index.html', 'editor.html', 'map.html']) {
   check('入口存在 ' + entry, fs.existsSync(path.join(ROOT, entry)));

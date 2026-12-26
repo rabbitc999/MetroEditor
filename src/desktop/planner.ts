@@ -84,41 +84,60 @@ function nodeId(station: any, serviceId: any) {
 }
 
 /**
- * 把同线可见方向按站间区间集合归并为交路/支线服务（service = 线路#交路）。
- * 正反方向的区间集合一致（Jaccard >= 0.9）归为同一交路；分岔支线区间不同则拆成不同服务，
- * 使乘客在分岔站（如广州 14 号线新和站）必须显式换乘，而不能当作一列车直接跨支线通过。
+ * 把同线可见方向按「是否必须换车」归并为交路/支线服务（service = 线路#交路）。
+ * 与 MetroAndroid GraphKeyUtils.isBranchSwitch 同口径：同一交路的正反方向，或共用起点/终点的
+ * 分段运营延续（如上海 5 号线奉贤新城/闵行开发区支线）属同一交路家族，不算换车；
+ * 起终点都不同且非反向的分岔支线（如广州 14 号线新和站：东风—广州火车站 ↔ 新和—镇龙）
+ * 拆成不同服务，乘客必须在分岔站显式换乘，不能当作一列车直接跨支线通过。
  * @param {object} data MetroData 派生数据
  * @return {{services: Map<string, {lineId:string}>, dirService: Map<string, string>}} 服务索引与方向->服务映射
  */
 function buildBranches(data: any) {
+  const parent = new Map<string, string>();
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    while (parent.get(x) !== r) {
+      const next = parent.get(x)!;
+      parent.set(x, r);
+      x = next;
+    }
+    return r;
+  };
+  const union = (a: string, b: string): void => { parent.set(find(a), find(b)); };
+  const allDirs: Array<{ lineId: string; key: string }> = [];
+  for (const lineId of Object.keys(data.raw.lines || {})) {
+    const list = D.visibleDirections(data, lineId).map((dir: any) => ({
+      key: D.dirKey(lineId, dir),
+      start: String(dir.start || ''),
+      end: String(dir.end || ''),
+    }));
+    for (const d of list) {
+      parent.set(d.key, d.key);
+      allDirs.push({ lineId, key: d.key });
+    }
+    for (let i = 0; i < list.length; i++) {
+      for (let j = i + 1; j < list.length; j++) {
+        const a = list[i], b = list[j];
+        const sameFamily = a.start === b.start || a.end === b.end
+          || (a.start === b.end && a.end === b.start);
+        if (sameFamily) union(a.key, b.key);
+      }
+    }
+  }
   const services = new Map();
   const dirService = new Map();
-  for (const lineId of Object.keys(data.raw.lines || {})) {
-    const groups: Array<{ rep: Set<string>; keys: string[] }> = [];
-    for (const dir of D.visibleDirections(data, lineId)) {
-      const key = D.dirKey(lineId, dir);
-      const list = D.openStations(dir).stations;
-      const edges = new Set<string>();
-      for (let i = 0; i + 1 < list.length; i++) edges.add(D.pairKey(list[i].name, list[i + 1].name));
-      if (dir.is_loop && list.length > 1) edges.add(D.pairKey(list[list.length - 1].name, list[0].name));
-      let g = groups.find((x) => {
-        const union = new Set([...x.rep, ...edges]);
-        if (!union.size) return true;
-        let inter = 0;
-        for (const e of edges) if (x.rep.has(e)) inter++;
-        return inter / union.size >= 0.9;
-      });
-      if (!g) {
-        g = { rep: edges, keys: [] };
-        groups.push(g);
-      }
-      g.keys.push(key);
+  const groupIndex = new Map<string, number>();
+  for (const { lineId, key } of allDirs) {
+    const root = find(key);
+    let idx = groupIndex.get(root);
+    if (idx == null) {
+      idx = groupIndex.size;
+      groupIndex.set(root, idx);
     }
-    groups.forEach((g, idx) => {
-      const serviceId = lineId + '#' + idx;
-      services.set(serviceId, { lineId });
-      for (const key of g.keys) dirService.set(key, serviceId);
-    });
+    const serviceId = lineId + '#' + idx;
+    services.set(serviceId, { lineId });
+    dirService.set(key, serviceId);
   }
   return { services, dirService };
 }
