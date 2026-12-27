@@ -10,7 +10,7 @@
 //   - 线路几何优先由 segments 台账生成，无 segments 时退回 geometry 或站点直连；
 //   - 环线里程切片在首尾接缝处走短边，与 MetroAndroid trackSlicePoints 对齐。
 
-import { curveLine, type Pt } from './curves';
+import { curveLine, trackCurve, trackCurveSampleIndex, type Pt } from './curves';
 import { simplifyPath, SIMPLIFY_EPS } from './fit';
 import type {
   Accessibility,
@@ -144,6 +144,10 @@ export function importMetro(raw: MetroRaw): Project {
       : [],
     out_station_transfers: Array.isArray(raw.out_station_transfers)
       ? (raw.out_station_transfers as Project['out_station_transfers'])
+      : undefined,
+    // 底图背景几何与 bbox 原样保留，避免编辑器保存后桌面地图丢失路网 / 绿地与拖动范围
+    background: raw.background && typeof raw.background === 'object'
+      ? (raw.background as Record<string, unknown>)
       : undefined,
   };
 
@@ -311,13 +315,14 @@ export function importMetro(raw: MetroRaw): Project {
       return v === 'surface' || v === 'elevated' || v === 'underground' ? (v as SegmentType) : undefined;
     };
 
-    // 由轨道里程（spans）+ 站序生成可编辑的站间段（B 样条控制点）与整线折线。
+    // 由轨道里程（spans）+ 站序生成可编辑的站间段与整线折线；
+    // 若 JSON 内已有编辑器保存的 segments（含控制点 pts），优先直接还原，避免几何信息在往返中丢失。
     const trackGeom = buildTrackGeometry(tracks, spans, stationIds, isLoop, typeOf);
     const geometry = trackGeom.geometry;
-    const segments = trackGeom.segments;
+    const segments = parseEditorSegments(lo?.segments) ?? trackGeom.segments;
     // 改线/撤销线路：未来方向单独建段，供未来模式渲染。
-    let futureSegments: LineSegment[] | undefined;
-    if (futureStationIds) {
+    let futureSegments = parseEditorSegments(lo?.future_segments);
+    if (!futureSegments && futureStationIds) {
       futureSegments = buildTrackGeometry(tracks, spans, futureStationIds, isLoop, typeOf).segments;
     }
 
@@ -332,6 +337,7 @@ export function importMetro(raw: MetroRaw): Project {
       color: String(lo?.color ?? '#888888'),
       station_ids: stationIds,
       geometry,
+      whole_interp: lo?.whole_interp === true ? true : undefined,
       open_year: typeof lo?.open_year === 'number' ? lo.open_year : null,
       is_future: nowDirs.length === 0 && futDirs.length > 0,
       is_future_removed: futDirs.length === 0 && repNow?.is_future_removed === true,
@@ -466,6 +472,43 @@ export function importMetro(raw: MetroRaw): Project {
   if (crowdRules.length) p.crowd_rules = crowdRules;
 
   return p;
+}
+
+// ---------- 可编辑区间台账（导出时随 JSON 保存，导入时优先还原控制点） ----------
+
+/**
+ * 解析线路 JSON 中的可编辑区间台账（a / b / curve / pts / type）。
+ * 编辑器保存时把 segments 一并写入 JSON，重新打开时优先使用，避免只靠 tracks + spans 反推而丢失控制点；
+ * 导入 MetroAndroid 原生地图（无此字段）返回 undefined，继续走里程切片还原。
+ * @param v 线路 JSON 中的 segments / future_segments 字段
+ * @returns 区间数组；字段缺失或无效时返回 undefined
+ */
+function parseEditorSegments(v: unknown): LineSegment[] | undefined {
+  if (!Array.isArray(v) || !v.length) return undefined;
+  const out: LineSegment[] = [];
+  for (const item of v) {
+    const o = item as Record<string, unknown>;
+    const a = o?.a != null ? String(o.a) : '';
+    const b = o?.b != null ? String(o.b) : '';
+    if (!a || !b) continue;
+    const seg: LineSegment = {
+      a,
+      b,
+      curve: o.curve === 'straight' || o.curve === 'arc' ? o.curve : 'smooth',
+    };
+    if (Array.isArray(o.pts)) {
+      const pts: [number, number][] = [];
+      for (const p of o.pts as unknown[]) {
+        if (Array.isArray(p) && p.length >= 2 && Number.isFinite(Number(p[0])) && Number.isFinite(Number(p[1]))) {
+          pts.push([Number(p[0]), Number(p[1])]);
+        }
+      }
+      if (pts.length) seg.pts = pts;
+    }
+    if (o.type === 'surface' || o.type === 'elevated' || o.type === 'underground') seg.type = o.type;
+    out.push(seg);
+  }
+  return out.length ? out : undefined;
 }
 
 // ---------- 轨道几何（tracks + spans → 里程切片，同 MetroAndroid geometry.ts） ----------
@@ -733,43 +776,271 @@ export function reconnectSegmentsAfterStationRemoval(
   return out.filter((s) => s.a !== name && s.b !== name);
 }
 
+/** 整线控制链节点：控制点坐标及其所属区间下标（用于把整线插值采样映射回段）。 */
+export interface ControlChainNode {
+  pt: Pt;
+  /** 所属段下标（起点站对应第一段） */
+  segIndex: number;
+}
+
+/** 整线控制链及各区间起止站在链中的节点下标（供整线插值后按段切分与套用地上/地下样式）。 */
+export interface ControlChain {
+  nodes: ControlChainNode[];
+  /** 与 segs 等长；不可见段为 { start: -1, end: -1 } */
+  segStations: { start: number; end: number }[];
+}
+
 /**
- * 由站 + 段生成渲染折线（segments 有控制点时用曲线采样，否则用 geometry / 站坐标直连）。
+ * 按段序生成整线控制点链与段边界：起点站 + 每段 pts + 终点站，并标注每个控制点所属区间。
+ * 站点坐标优先取该线的 platform_coords，缺省回退站点经纬度；相邻重合点（环线闭合重复站等）去重，
+ * 避免零长度控制弦导致切线方向退化。
+ * @param l 线路
+ * @param coordOf 站名 → [经度, 纬度]
+ * @param segs 参与生成的区间（缺省取 l.segments）
+ * @param visible 可见性过滤（与渲染时间轴保持一致）
+ * @returns 控制链节点与每段起止站下标
+ */
+export function lineControlChainInfo(
+  l: Line,
+  coordOf: (name: string) => Pt,
+  segs: LineSegment[] = l.segments ?? [],
+  visible?: (seg: LineSegment) => boolean,
+): ControlChain {
+  const nodes: ControlChainNode[] = [];
+  const segStations: { start: number; end: number }[] = [];
+  const push = (pt: Pt, segIndex: number): number => {
+    const prev = nodes[nodes.length - 1];
+    if (prev && Math.hypot(prev.pt[0] - pt[0], prev.pt[1] - pt[1]) < 1e-7) return nodes.length - 1;
+    nodes.push({ pt: [pt[0], pt[1]], segIndex });
+    return nodes.length - 1;
+  };
+  let lastB: string | null = null;
+  segs.forEach((seg, i) => {
+    if (visible && !visible(seg)) {
+      segStations.push({ start: -1, end: -1 });
+      return;
+    }
+    const start = seg.a !== lastB ? push(coordOf(seg.a), i) : nodes.length - 1;
+    for (const pt of seg.pts ?? []) push(pt, i);
+    const end = push(coordOf(seg.b), i);
+    segStations.push({ start, end });
+    lastB = seg.b;
+  });
+  return { nodes, segStations };
+}
+
+/** 取整线控制点链（节点数组），便捷包装见 lineControlChainInfo。 */
+export function lineControlChain(
+  l: Line,
+  coordOf: (name: string) => Pt,
+  segs: LineSegment[] = l.segments ?? [],
+  visible?: (seg: LineSegment) => boolean,
+): ControlChainNode[] {
+  return lineControlChainInfo(l, coordOf, segs, visible).nodes;
+}
+
+/** 整线轨道采样折线及其区间边界，供渲染与导出 tracks/spans 共用，确保两者同源。 */
+export interface LineGeometryDetail {
+  /** 整线轨道采样点 [lon, lat][] */
+  path: [number, number][];
+  /** 每个区间在 path 中的采样下标范围与起止站名 */
+  segRanges: { a: string; b: string; start: number; end: number; type?: SegmentType }[];
+}
+
+/**
+ * 由站 + 段生成整线轨道折线及各区间采样边界。
  * 算法说明：
- *   - segments 已定义时以台账为准：逐段以「起点站坐标 + 转弯点 pts + 终点站坐标」为控制点调用 curveLine，
- *     相邻段衔接处去掉重复的首点（curve.slice(1)），拼成整线折线；
+ *   - 整线控制点插值（whole_interp 或全平滑无 pts）：用整线三次 Hermite 插值（trackCurve）
+ *     穿过全部站点与控制点：任一段加了控制点后其余段不会退回 2 点直线，起止切线分别沿首末控制弦，
+ *     中间站取相邻弦角平分线，站点与控制点均精确落在轨道上，弯道自然圆顺；
+ *     借助 trackCurveSampleIndex 把控制链节点下标精确映射回采样点下标；
+ *   - 其余情形（含导入地图的实测轨道 pts、直线/圆弧）按段调用 curveLine，
+ *     相邻段衔接处去掉重复的首点（curve.slice(1)），保留原轨道几何与线形语义；
  *   - 站点坐标优先取该线的 platform_coords，缺省回退站点经纬度；
  *   - 无 segments 时依次退回缓存的 geometry，最后按 station_ids 站序直连。
  * @param l 线路
- * @param stationMap 站名 → 站点映射
- * @returns 整线渲染折线 [lon, lat][]；点数不足 2 时返回空数组
+ * @param stationMap 站名 → 站点映射，或直接给出站名 → 坐标的函数
+ * @param segs 参与生成的区间（缺省取 l.segments）
+ * @returns 整线折线与区间采样边界；点数不足 2 时 path 为空数组
  */
-export function lineGeometry(l: Line, stationMap: Map<string, Station>): [number, number][] {
-  const segs = l.segments;
+export function lineGeometryDetail(
+  l: Line,
+  stationMap: Map<string, Station> | ((name: string) => Pt),
+  segs: LineSegment[] = l.segments ?? [],
+): LineGeometryDetail {
+  const coordOf: (name: string) => Pt = typeof stationMap === 'function'
+    ? stationMap
+    : (name) => {
+        const s = stationMap.get(name);
+        if (!s) return [0, 0];
+        const pc = s.platform_coords?.[l.id];
+        return pc && pc.length >= 2 ? [pc[0], pc[1]] : [s.lon, s.lat];
+      };
   // 有区间台账（segments 已定义）时以 segments 为准；删中间站已重连前后站并保留原几何
   if (segs !== undefined) {
-    if (!segs.length) return [];
-    const coordOf = (name: string): [number, number] => {
-      const s = stationMap.get(name);
-      if (!s) return [0, 0];
-      const pc = s.platform_coords?.[l.id];
-      return pc && pc.length >= 2 ? [pc[0], pc[1]] : [s.lon, s.lat];
-    };
-    const pts: [number, number][] = [];
+    if (!segs.length) return { path: [], segRanges: [] };
+    // 全部为平滑线形即允许整线插值（地上/地下样式只影响显示，不阻断插值）
+    const allSmooth = segs.every((s) => (s.curve ?? 'smooth') === 'smooth');
+    // 编辑器整线插值：有控制点也走整线插值；兼容旧数据全平滑无 pts 的情形
+    const wholeInterp = allSmooth && (l.whole_interp === true || segs.every((s) => !(s.pts && s.pts.length)));
+    if (wholeInterp) {
+      const chain = lineControlChainInfo(l, coordOf, segs);
+      const ctrl = chain.nodes.map((n) => n.pt);
+      const sample = trackCurveSampleIndex(ctrl);
+      const path = trackCurve(ctrl);
+      const segRanges: LineGeometryDetail['segRanges'] = [];
+      segs.forEach((seg, i) => {
+        const st = chain.segStations[i];
+        if (!st || st.start < 0 || st.end < 0) return;
+        segRanges.push({ a: seg.a, b: seg.b, start: sample[st.start], end: sample[st.end], type: seg.type });
+      });
+      return { path, segRanges };
+    }
+    const path: [number, number][] = [];
+    const segRanges: LineGeometryDetail['segRanges'] = [];
     for (let i = 0; i < segs.length; i++) {
       const seg = segs[i];
       const ctrl: Pt[] = [coordOf(seg.a), ...(seg.pts ?? []), coordOf(seg.b)];
       const curve = curveLine(ctrl, seg.curve ?? 'smooth');
-      const slice = i === 0 ? curve : curve.slice(1);
-      pts.push(...slice);
+      const start = path.length ? path.length - 1 : 0;
+      path.push(...(i === 0 ? curve : curve.slice(1)));
+      segRanges.push({ a: seg.a, b: seg.b, start, end: path.length - 1, type: seg.type });
     }
-    return pts.length >= 2 ? pts : [];
+    return { path: path.length >= 2 ? path : [], segRanges };
   }
-  if (l.geometry.length >= 2) return l.geometry;
-  return l.station_ids.map((n) => {
-    const s = stationMap.get(n);
-    return [s?.lon ?? 0, s?.lat ?? 0] as [number, number];
-  });
+  const path = l.geometry.length >= 2
+    ? l.geometry
+    : l.station_ids.map((n) => coordOf(n) as [number, number]);
+  return { path, segRanges: [] };
+}
+
+/** 由站 + 段生成整线渲染折线，便捷包装见 lineGeometryDetail。 */
+export function lineGeometry(l: Line, stationMap: Map<string, Station>): [number, number][] {
+  return lineGeometryDetail(l, stationMap).path;
+}
+
+// ---------- 与 MetroAndroid map.js 对齐的线路级轨道里程 ----------
+
+/**
+ * 两点间球面大圆距离（km），与 MetroAndroid map.js 的 kmBetweenLonLat 完全同口径。
+ * 地球半径取 6371.0088 km，避免导出 spans.from_km/to_km 与渲染端累计里程产生偏差。
+ */
+function kmBetweenLonLat(a: Pt, b: Pt): number {
+  const r = 6371.0088;
+  const p1 = (a[1] * Math.PI) / 180;
+  const p2 = (b[1] * Math.PI) / 180;
+  const dp = p2 - p1;
+  const dl = ((b[0] - a[0]) * Math.PI) / 180;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * r * Math.asin(Math.min(1, Math.sqrt(h)));
+}
+
+/** 计算轨道折线上每个顶点处的累计里程（km），与 map.js 的 trackCumKm 同口径。 */
+function trackCumKm(path: Pt[]): number[] {
+  const cd = [0];
+  for (let i = 1; i < path.length; i++) cd.push(cd[i - 1] + kmBetweenLonLat(path[i - 1], path[i]));
+  return cd;
+}
+
+/** 在折线指定下标区间内查找距离目标坐标最近的顶点下标。 */
+function nearestIndexRange(path: Pt[], target: Pt, lo: number, hi: number): number {
+  const from = Math.max(0, Math.min(lo, hi));
+  const to = Math.min(path.length - 1, Math.max(lo, hi));
+  let best = from;
+  let bestD = Infinity;
+  for (let i = from; i <= to; i++) {
+    const d = (path[i][0] - target[0]) ** 2 + (path[i][1] - target[1]) ** 2;
+    if (d < bestD) { bestD = d; best = i; }
+  }
+  return best;
+}
+
+/**
+ * 按 MetroAndroid map.js 的轨道切片口径生成线路级 spans。
+ * 每个相邻站对写入正反两条 span，from_km / to_km 为站点在整线 tracks[0].path 上的精确累计里程，
+ * 使 map.js 的 trackSlicePoints 能直接切片出编辑后的原样插值曲线，无需改动地图代码。
+ * @param detail 整线轨道折线与区间采样边界
+ * @param sequences 各方向站序（现在正向/反向、未来正向/反向）
+ * @param coordOf 站名 → [lon, lat]
+ * @param isLoop 是否为环线；环线需补首尾闭合区间的 span，与 map.js 自动追加的闭合段对齐
+ * @returns 可直接写入 lineInfo.geometry.spans 的区间数组
+ */
+function lineGeometrySpans(
+  detail: LineGeometryDetail,
+  sequences: string[][],
+  coordOf: (name: string) => Pt,
+  isLoop: boolean,
+): Record<string, unknown>[] {
+  const path = detail.path;
+  if (path.length < 2) return [];
+  const cum = trackCumKm(path);
+  const ranges = detail.segRanges;
+  const spans: Record<string, unknown>[] = [];
+  const seen = new Set<string>();
+  const push = (from: string, to: string, fkm: number, tkm: number) => {
+    for (const [a, b, ka, kb] of [
+      [from, to, fkm, tkm],
+      [to, from, tkm, fkm],
+    ] as const) {
+      const key = a + '|' + b;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      spans.push({
+        track: 'T1',
+        from: a,
+        to: b,
+        from_km: Math.round(ka * 1e6) / 1e6,
+        to_km: Math.round(kb * 1e6) / 1e6,
+      });
+    }
+  };
+  for (const rawSeq of sequences) {
+    // 环线站序不重复首站，补上首站形成闭合区间，与 map.js 的 isLoop 首尾线段一致
+    const seq = isLoop && rawSeq.length > 2 && rawSeq[0] !== rawSeq[rawSeq.length - 1]
+      ? [...rawSeq, rawSeq[0]]
+      : rawSeq;
+    if (seq.length < 2) continue;
+    // 依据站序与区间台账的同向/反向匹配数决定行走方向
+    let fwd = 0;
+    let rev = 0;
+    for (let i = 0; i + 1 < seq.length; i++) {
+      const r = ranges.find((x) =>
+        (x.a === seq[i] && x.b === seq[i + 1]) || (x.a === seq[i + 1] && x.b === seq[i]));
+      if (!r) continue;
+      if (r.a === seq[i] && r.b === seq[i + 1]) fwd++;
+      else rev++;
+    }
+    const ordered = rev > fwd ? [...ranges].reverse() : ranges;
+    let cursor = 0;
+    let prevIdx = -1;
+    let desc = false;
+    for (let i = 0; i + 1 < seq.length; i++) {
+      const a = seq[i];
+      const b = seq[i + 1];
+      let ka: number | undefined;
+      let kb: number | undefined;
+      for (let k = cursor; k < ordered.length; k++) {
+        const r = ordered[k];
+        if (r.a === a && r.b === b) { ka = cum[r.start]; kb = cum[r.end]; cursor = k + 1; break; }
+        if (r.a === b && r.b === a) { ka = cum[r.end]; kb = cum[r.start]; cursor = k + 1; break; }
+      }
+      if (ka === undefined || kb === undefined) {
+        // 台账缺失或未来方向站序与台账不同：在整线折线上按坐标单调吸附定位站位
+        const ia: number = prevIdx < 0
+          ? nearestIndexRange(path, coordOf(a), 0, path.length - 1)
+          : nearestIndexRange(path, coordOf(a), desc ? 0 : prevIdx, desc ? prevIdx : path.length - 1);
+        const ib: number = nearestIndexRange(path, coordOf(b), desc ? 0 : ia, desc ? ia : path.length - 1);
+        desc = ib < ia;
+        ka = cum[ia];
+        kb = cum[ib];
+        prevIdx = ib;
+      } else {
+        prevIdx = -1;
+      }
+      push(a, b, ka, kb);
+    }
+  }
+  return spans;
 }
 
 /**
@@ -780,6 +1051,7 @@ export function lineGeometry(l: Line, stationMap: Map<string, Station>): [number
  * @param stationMap 站名 → 站点映射
  * @param names 该方向的站序
  * @param reverse 是否反向输出站序
+ * @param stationKm 站名 → 整线轨道累计里程（km），用于与 spans 对齐 next 距离
  * @returns 导出 JSON 所需的站点条目数组
  */
 function directionStations(
@@ -788,6 +1060,7 @@ function directionStations(
   stationMap: Map<string, Station>,
   names: string[],
   reverse: boolean,
+  stationKm?: Map<string, number>,
 ): Record<string, unknown>[] {
   const seq = reverse ? [...names].reverse() : names;
   return seq.map((n, i) => {
@@ -797,7 +1070,11 @@ function directionStations(
     let next: number | null = null;
     if (i + 1 < seq.length) {
       const ns = stationMap.get(seq[i + 1]);
-      if (ns) {
+      const ka = stationKm?.get(n);
+      const kb = stationKm?.get(seq[i + 1]);
+      if (ka != null && kb != null) {
+        next = Math.round(Math.abs(kb - ka) * 1000) / 1000;
+      } else if (ns) {
         const distM = l.geometry.length >= 2 ? pathDistanceM(l.geometry, lon, lat, ns.lon, ns.lat) : haversineM(lon, lat, ns.lon, ns.lat);
         next = Math.round((distM / 1000) * 1000) / 1000;
       }
@@ -841,7 +1118,8 @@ function todayStr(): string {
  * 算法说明：
  *   1. 站点：为每站生成所属线路的起终点方向列表 lines、各线平台坐标 platform_coords，并回写状态与无障碍；
  *   2. 线路：由 station_ids / future_stops / removed_stops 拆出现在与未来方向（各含正反两方向），
- *      写入 segment_types、routings、express_stops，并以 lineGeometry 生成单轨 tracks 路径；
+ *      写入 segment_types、routings、express_stops，并以 lineGeometryDetail 生成单轨 tracks 路径与
+ *      同口径的 spans 里程区间，使 MetroAndroid map.js 无需改动代码即可原样渲染插值曲线；
  *   3. 换乘：保留显式 transfers 并去重，再为共享同一站点的线路两两自动派生站厅换乘；
  *   4. 其余运营参数、票价、拥挤度等按 MetroEditor 默认结构补齐后输出。
  * 注意：未设置的数值/数组字段会写入 MetroEditor 约定的默认值（如 open_year=2020、maxspeed=80）。
@@ -898,7 +1176,20 @@ export function exportMetro(p: Project): Record<string, unknown> {
         const s = stationMap.get(String(x?.name ?? ''));
         return s?.status ? { ...x, status: s.status } : x;
       });
-    const tracksPath = lineGeometry(l, stationMap);
+    const detail = lineGeometryDetail(l, stationMap);
+    const tracksPath = detail.path;
+    const coordOf = (name: string): Pt => {
+      const s = stationMap.get(name);
+      if (!s) return [0, 0];
+      const pc = s.platform_coords?.[l.id];
+      return pc && pc.length >= 2 ? [pc[0], pc[1]] : [s.lon, s.lat];
+    };
+    const cum = trackCumKm(tracksPath);
+    const stationKm = new Map<string, number>();
+    for (const r of detail.segRanges) {
+      if (!stationKm.has(r.a)) stationKm.set(r.a, cum[r.start]);
+      stationKm.set(r.b, cum[r.end]);
+    }
     // 地上地下区间：由 segments 生成 segment_types（双向）
     const segTypes: Record<string, unknown>[] = [];
     for (const seg of l.segments ?? []) {
@@ -939,23 +1230,29 @@ export function exportMetro(p: Project): Record<string, unknown> {
     const removedStops = new Set(l.removed_stops ?? []);
     const nowNames = l.station_ids.filter((n) => !futureStops.has(n));
     const futureNames = l.future_station_ids ?? l.station_ids.filter((n) => !removedStops.has(n));
+    // 按所有方向站序生成线路级 spans，与 tracks[0].path 的累计里程严格对齐
+    const sequences = (futureStops.size > 0 || removedStops.size > 0) && nowNames.length > 0
+      ? [nowNames, [...nowNames].reverse(), futureNames, [...futureNames].reverse()]
+      : [l.station_ids, [...l.station_ids].reverse()];
+    const isLoop = l.is_loop ?? (l.station_ids.length > 2 && l.station_ids[0] === l.station_ids[l.station_ids.length - 1]);
+    const spans = lineGeometrySpans(detail, sequences, coordOf, isLoop);
     if ((futureStops.size > 0 || removedStops.size > 0) && nowNames.length > 0) {
       // 部分开通 / 改线线路：现在方向（is_future_removed） + 未来方向（is_future）
       const [ns, ne] = [nowNames[0], nowNames[nowNames.length - 1]];
       const [fs, fe] = [futureNames[0], futureNames[futureNames.length - 1]];
       directionArr = [
-        dir('0', ns, ne, withStatus(directionStations(p, l, stationMap, nowNames, false)), false, true, nowNames),
-        dir('1', ne, ns, withStatus(directionStations(p, l, stationMap, nowNames, true)), false, true, nowNames),
-        dir('2', fs, fe, withStatus(directionStations(p, l, stationMap, futureNames, false)), true, false, futureNames),
-        dir('3', fe, fs, withStatus(directionStations(p, l, stationMap, futureNames, true)), true, false, futureNames),
+        dir('0', ns, ne, withStatus(directionStations(p, l, stationMap, nowNames, false, stationKm)), false, true, nowNames),
+        dir('1', ne, ns, withStatus(directionStations(p, l, stationMap, nowNames, true, stationKm)), false, true, nowNames),
+        dir('2', fs, fe, withStatus(directionStations(p, l, stationMap, futureNames, false, stationKm)), true, false, futureNames),
+        dir('3', fe, fs, withStatus(directionStations(p, l, stationMap, futureNames, true, stationKm)), true, false, futureNames),
       ];
     } else {
       const [start, end] = lineEndpoints(l);
       const isF = l.is_future ?? false;
       const isR = l.is_future_removed ?? false;
       directionArr = [
-        dir('0', start, end, withStatus(directionStations(p, l, stationMap, l.station_ids, false)), isF, isR, l.station_ids),
-        dir('1', end, start, withStatus(directionStations(p, l, stationMap, l.station_ids, true)), isF, isR, l.station_ids),
+        dir('0', start, end, withStatus(directionStations(p, l, stationMap, l.station_ids, false, stationKm)), isF, isR, l.station_ids),
+        dir('1', end, start, withStatus(directionStations(p, l, stationMap, l.station_ids, true, stationKm)), isF, isR, l.station_ids),
       ];
     }
 
@@ -977,7 +1274,12 @@ export function exportMetro(p: Project): Record<string, unknown> {
       resource_links: l.resource_links ?? [],
       direction: directionArr,
       fare_system: l.fare_system ?? 'metro',
-      geometry: { tracks: [{ id: 'T1', path: tracksPath }], spans: [] },
+      // 线路级几何同时写入 tracks 与 spans：MetroAndroid map.js 的 trackSlicePoints 直接按此还原插值曲线
+      geometry: { tracks: [{ id: 'T1', path: tracksPath }], spans },
+      // 一并保存可编辑区间台账（含控制点 / 线形 / 地上地下类型），避免保存后重新打开丢失几何
+      ...(l.segments ? { segments: l.segments } : {}),
+      ...(l.future_segments ? { future_segments: l.future_segments } : {}),
+      ...(l.whole_interp ? { whole_interp: true } : {}),
     };
   }
 
@@ -1067,7 +1369,7 @@ export function exportMetro(p: Project): Record<string, unknown> {
     zones: [],
     run_time_calibration: null,
     basemap: null,
-    background: {},
+    background: p.background ?? {},
   };
 }
 

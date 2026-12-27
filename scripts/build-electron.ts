@@ -24,16 +24,51 @@ const BUNDLE_ONLY = process.argv.includes('--bundle');
 // ---------- 主流程 ----------
 
 /**
+ * 删除文件或目录，遇到 Windows 杀毒/索引造成的短暂占用时重试。
+ * @param {string} target 目标路径
+ * @param {number} [retries] 最大尝试次数
+ */
+async function removeWithRetry(target: string, retries = 3): Promise<void> {
+  for (let i = 0; i < retries; i++) {
+    try {
+      fs.rmSync(target, { recursive: true, force: true });
+      return;
+    } catch (e) {
+      if (i === retries - 1) throw e;
+      await new Promise(resolve => setTimeout(resolve, 300));
+    }
+  }
+}
+
+/**
+ * 重命名文件，遇到 Windows 刚复制完大 exe 后的短暂占用时重试。
+ * @param {string} from 原路径
+ * @param {string} to 目标路径
+ * @param {number} [retries] 最大尝试次数
+ */
+async function renameWithRetry(from: string, to: string, retries = 5): Promise<void> {
+  for (let i = 0; i < retries; i++) {
+    try {
+      fs.renameSync(from, to);
+      return;
+    } catch (e) {
+      if (i === retries - 1) throw e;
+      await new Promise(resolve => setTimeout(resolve, 500));
+    }
+  }
+}
+
+/**
  * 清理旧的输出目录，并容忍 Electron 自带回退包 default_app.asar 被系统进程占用。
- * Windows 上 Defender / 搜索索引可能短暂持有该文件；本应用入口是 resources/app，
- * 因此残留该回退包不影响新 exe，其余文件被占用才判定为旧实例未关闭。
+ * Windows 上 Defender / 搜索索引可能短暂持有文件；本应用入口是 resources/app，
+ * 因此残留该回退包不影响新 exe，其余文件持续被占用才判定为旧实例未关闭。
  * @param {string} outDir 输出目录（release/win）
  */
-function cleanOutDir(outDir: string): void {
+async function cleanOutDir(outDir: string): Promise<void> {
   if (!fs.existsSync(outDir)) return;
   const busyError = '无法清理旧的 release/win：请先关闭正在运行的 MetroEditor.exe 再重新打包';
   try {
-    fs.rmSync(outDir, { recursive: true, force: true });
+    await removeWithRetry(outDir);
     return;
   } catch {
     // 目录整体删除失败时逐项清理，定位具体被占用的文件
@@ -42,7 +77,7 @@ function cleanOutDir(outDir: string): void {
   for (const name of fs.readdirSync(outDir)) {
     const item = path.join(outDir, name);
     try {
-      fs.rmSync(item, { recursive: true, force: true });
+      await removeWithRetry(item);
     } catch {
       if (name !== 'resources') throw new Error(busyError);
       // resources 目录中只有 default_app.asar 允许残留，其余条目必须删除成功
@@ -50,7 +85,7 @@ function cleanOutDir(outDir: string): void {
         const subItem = path.join(item, sub);
         if (path.resolve(subItem) === path.resolve(fallbackAsar)) continue;
         try {
-          fs.rmSync(subItem, { recursive: true, force: true });
+          await removeWithRetry(subItem);
         } catch {
           throw new Error(busyError);
         }
@@ -103,13 +138,13 @@ async function main() {
   const outDir = path.join(ROOT, 'release', 'win');
   const appDir = path.join(outDir, 'resources', 'app');
   // 3) 清空并重建输出目录（若旧 exe 正在运行会删除失败，给出友好提示）
-  cleanOutDir(outDir);
+  await cleanOutDir(outDir);
   fs.mkdirSync(appDir, { recursive: true });
 
   // 复制 Electron 运行时（含 DLL / locales / pak），并把 electron.exe 改名为应用名
   fs.cpSync(distSrc, outDir, { recursive: true, force: true });
   const exePath = path.join(outDir, 'MetroEditor.exe');
-  fs.renameSync(path.join(outDir, 'electron.exe'), exePath);
+  await renameWithRetry(path.join(outDir, 'electron.exe'), exePath);
 
   // 写入与 MetroAndroid 一致的应用图标（exe 文件、任务栏与窗口标题栏共用）
   await rcedit(exePath, {

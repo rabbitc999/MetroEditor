@@ -104,6 +104,11 @@ export interface Line {
   geometry: [number, number][];
   /** 站间段（编辑模型，缺省时按 station_ids 直线段） */
   segments?: LineSegment[];
+  /**
+   * 整线控制点插值标记：true 表示 seg.pts 是稀疏控制点，全线按 Hermite 插值穿过全部站点与控制点，
+   * 任一段插值后其余段也会自动插值而不断成折线；缺省（导入地图的实测轨道）保持逐段还原几何。
+   */
+  whole_interp?: boolean;
   open_year?: number | null;
   /** 未来线路（规划 / 在建，未开通）——整条线均为未来 */
   is_future?: boolean;
@@ -303,6 +308,8 @@ export interface Project {
   fare?: Fare;
   /** 拥挤度规则（按方向 id） */
   crowd_rules?: CrowdRule[];
+  /** 底图背景几何与 bbox（绿地 / 建筑 / 路网 / 主干道，不含水系），保存往返时原样保留 */
+  background?: Record<string, unknown>;
   extra?: unknown;
 }
 

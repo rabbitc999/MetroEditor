@@ -18,12 +18,12 @@ import { UI } from '../ui';
 
 
 /**
- * 渲染地图页：建立 iframe、地图选择框、消息桥与站点信息卡，并注册消息监听。
+ * 渲染地图页：建立 iframe、复位按钮与消息桥，并注册消息监听。
  * @param {HTMLElement} content 页面内容容器
  * @param {object} ctx 应用上下文
  */
 function render(content: HTMLElement, ctx: PageContext) {
-  // ---------- 创建 iframe 与地图选择框 ----------
+  // ---------- 创建 iframe 与复位按钮 ----------
   const page = UI.el('div', { class: 'map-page' });
   const frame = UI.el('iframe', {
     id: 'mapFrame',
@@ -32,31 +32,8 @@ function render(content: HTMLElement, ctx: PageContext) {
     allowtransparency: 'true'
   });
 
-  // 地图下拉：列出本机内置/导入地图，当前地图标记（导入）后缀；切换后加载并重渲染本页。
-  const mapSelect = UI.el('select');
-  window.desktop.listMaps().then(maps => {
-    for (const m of maps) {
-      mapSelect.appendChild(UI.el('option', {
-        value: m.name,
-        text: m.name.replace(/\.json$/i, '') + (m.origin === 'user' ? '（导入）' : ''),
-        selected: m.name === ctx.state.mapName ? true : null
-      }));
-    }
-  }).catch(() => {});
-  mapSelect.addEventListener('change', async () => {
-    await ctx.loadData(mapSelect.value);
-    ctx.go('map');
-  });
-
-  // ---------- 悬浮工具栏与复位按钮 ----------
-  const toolbar = UI.el('div', { class: 'map-toolbar' }, [
-    UI.el('span', { class: 'small muted', text: '地图' }),
-    mapSelect,
-    UI.el('span', { class: 'map-tip small', text: '滚轮缩放 · 拖动平移' })
-  ]);
   const resetBtn = UI.button('复位视图', () => post({ type: 'metro:reset' }), 'ghost map-reset-btn');
   page.appendChild(frame);
-  page.appendChild(toolbar);
   page.appendChild(resetBtn);
   content.appendChild(page);
 

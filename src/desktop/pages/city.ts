@@ -141,7 +141,7 @@ function render(content: HTMLElement, ctx: PageContext) {
       class: 'small muted', text: meta.join(' · ')
     }));
     if (lineNames.length) block.appendChild(UI.el('div', {
-      class: 'small', style: { marginTop: '4px' }, text: '负责线路：' + lineNames.join('、')
+      class: 'small', style: { marginTop: '4px' }, text: '负责线路 ' + lineNames.join('、')
     }));
     if (op.Description) block.appendChild(UI.el('div', {
       class: 'small muted', style: { marginTop: '4px' }, text: op.Description

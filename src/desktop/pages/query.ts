@@ -330,7 +330,7 @@ function render(content: HTMLElement, ctx: PageContext) {
         document.getElementById('qStart').value = name;
       });
       /** 把当前站填入终点输入框并提示。 */
-      function fillEnd() { document.getElementById('qEnd').value = name; ctx.toast('已填终点：' + name); }
+      function fillEnd() { document.getElementById('qEnd').value = name; ctx.toast('已填入终点 ' + name); }
       row.addEventListener('contextmenu', (e) => { e.preventDefault(); fillEnd(); });
       row.addEventListener('pointerdown', () => {
         timer = setTimeout(() => { longPressed = true; fillEnd(); }, 550);

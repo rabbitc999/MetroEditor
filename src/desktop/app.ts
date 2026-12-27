@@ -235,14 +235,14 @@ function render() {
   renderNav(page);
   // 页面模块未注册：显示占位空状态。
   if (!module) {
-    content.appendChild(UI.empty('页面尚未实现：' + page));
+    content.appendChild(UI.empty('页面尚未实现 ' + page));
     return;
   }
   try {
     module.render(content, ctx);
   } catch (e) {
     console.error(e);
-    content.appendChild(UI.empty('页面出错：' + e.message));
+    content.appendChild(UI.empty('页面出错，' + e.message));
   }
 }
 
@@ -276,14 +276,14 @@ async function loadData(name?: string, rawOverride?: any) {
         (maps.find(m => m.name.indexOf('北京') >= 0) || maps[0]).name;
     }
     const rawText = await window.desktop.readMap(chosen);
-    if (!rawText) throw new Error('读取地图失败：' + chosen);
+    if (!rawText) throw new Error('读取地图失败，' + chosen);
     raw = JSON.parse(rawText);
   }
   // 更新全局状态并重建派生索引（索引依赖 future 时间轴标志）。
   state.mapName = chosen;
   state.raw = raw;
   state.data = MetroData.create(raw, state.future);
-  document.getElementById('statusMap').textContent = '当前地图：' + chosen.replace('.json', '');
+  document.getElementById('statusMap').textContent = '当前地图 ' + chosen.replace('.json', '');
   await ctx.save('lastMap', chosen);
   // 切换地图后旧的查询结果与选中项不再有效。
   state.results = [];
@@ -336,7 +336,7 @@ async function boot() {
     render();
   } catch (e) {
     const content = document.getElementById('content');
-    content.appendChild(UI.empty('启动失败：' + e.message));
+    content.appendChild(UI.empty('启动失败，' + e.message));
   }
 }
 

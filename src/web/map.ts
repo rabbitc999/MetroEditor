@@ -2,13 +2,14 @@
  * Leaflet 地图：图层管理、线网渲染与全部地图侧交互。
  *
  * 职责：
- *   - 在 `#map` 容器上初始化 Leaflet 地图，维护六个图层组（站点 / 线路 / 换乘形状 / 平台手柄 / 转弯点 / 画线预览 / 搜索结果）；
- *   - 订阅 store：任何状态变化都触发 `render()` 全量重绘（线路 → 站点 → 转弯点 → 画线预览 → 标签避让）；
- *   - 承载所有地图交互：选择 / 拖动站点、建站、画线（含延长与支线）、换乘站平台坐标拖动、转弯点增删拖、
+ *   - 在 `#map` 容器上初始化 Leaflet 地图，维护七个图层组（站点 / 线路 / 换乘形状 / 平台手柄 / 控制点 / 画线预览 / 搜索结果）；
+ *   - 订阅 store：任何状态变化都触发 `render()` 全量重绘（线路与自动插值点 → 站点 → 控制点 → 画线预览 → 标签避让）；
+ *   - 承载所有地图交互：选择 / 拖动站点、建站、画线（含延长与支线）、换乘站平台坐标拖动、控制点增删拖、
  *     搜索定位与结果标记、右键删除（删除键触发，需经 confirmNative 确认）。
  *
  * 与其他模块的关系：
  *   - 只读 store 的状态 + 调用 store 的数据操作函数（upsertStation / moveSegmentPt / addSegmentPt …）；
+ *   - 控制点包括各段转弯点与线路站点（站点本身即曲线控制点），选中线路时一并显示并支持拖动；
  *   - 提示统一走 showToast，需要确认的破坏性操作走 confirmNative（dialogs.ts）；
  *   - 坐标一律以 `[经度, 纬度]` 存储，交给 Leaflet 前用 `lonLat()` 转成 `[lat, lng]`；
  *   - 站点在某条线路上的位置优先取 `station.platform_coords[lineId]`（换乘站每线独立坐标），缺省回退站主坐标 lat/lon。
@@ -45,8 +46,8 @@ import {
   type PendingLine,
 } from './store';
 import type { Line, LineSegment, Project, SearchHit, SegmentType, Station } from '../shared/types';
-import { curveLine } from '../shared/curves';
-import { haversineM, lineGeometry } from '../shared/metro';
+import { curveLine, trackCurve } from '../shared/curves';
+import { haversineM, lineControlChain, lineGeometry, lineGeometryDetail } from '../shared/metro';
 import { api } from './api';
 import { confirmNative, showToast } from './dialogs';
 
@@ -60,7 +61,7 @@ const stationLayer = L.layerGroup(); // 站点标记 + 常驻站名 tooltip
 const lineLayer = L.layerGroup(); // 线路区间折线（按段渲染）
 const transferShapeLayer = L.layerGroup(); // 换乘站白色形状（圆 / 胶囊 / 凸包）
 const platformHandleLayer = L.layerGroup(); // 选中换乘站时各线平台坐标的可拖 handle
-const controlPointLayer = L.layerGroup(); // 选中线路后各段转弯点 handle
+const controlPointLayer = L.layerGroup(); // 选中线路后全部曲线控制点（站点 + 各段转弯点）handle 与控制多边形
 const previewLayer = L.layerGroup(); // 画线草稿预览
 const searchLayer = L.layerGroup(); // 搜索结果标记
 
@@ -68,7 +69,7 @@ const searchLayer = L.layerGroup(); // 搜索结果标记
 let tileLayer: L.TileLayer | null = null;
 /** 画线工具下从最后落点到鼠标位置的「橡皮筋」预览线（不随 store 重绘，单独增删）。 */
 let hoverLine: L.Polyline | null = null;
-/** 正在拖动转弯点时置 true：此时跳过控制点层重建，避免正在拖动的 handle 被销毁导致拖动中断。 */
+/** 正在拖动控制点（站点控制点或段内转弯点）时置 true：此时跳过控制点层重建，避免正在拖动的 handle 被销毁导致拖动中断。 */
 let draggingControlPoint = false;
 
 // ---------- 云瓦片底图（OSM 官方标准 / CARTO 深色）----------
@@ -203,7 +204,7 @@ export function fitProject(): void {
 
 /**
  * 全局重绘入口（initMap 首次调用一次，之后每次 store emit 都会调用）。
- * 顺序：线路 → 站点（含换乘形状 / 平台手柄）→ 转弯点 → 画线预览 → 调度站名标签避让。
+ * 顺序：线路 → 站点（含换乘形状 / 平台手柄）→ 控制点 → 画线预览 → 调度站名标签避让。
  * 页面本身不保存渲染结果，所有图层都是全量重建，因此重绘函数必须是纯「读 state 画图」。
  */
 function render(): void {
@@ -623,33 +624,89 @@ function renderLines(p: Project): void {
         ? l.segments
         : null;
     if (segs) {
-      for (const seg of segs) {
-        const aFuture = isFutureStop(l, seg.a);
-        const bFuture = isFutureStop(l, seg.b);
-        // 现在模式：跳过含未来站的区间（只画已开通段）
-        if (!futureMode && (aFuture || bFuture)) continue;
-        // 未来模式：跳过含「未来撤销站」的区间（只画未来线位）
-        if (futureMode && (isRemovedStop(l, seg.a) || isRemovedStop(l, seg.b))) continue;
-        const ctrl: [number, number][] = [coordOf(seg.a), ...(seg.pts ?? []), coordOf(seg.b)];
-        // 按段线形（straight / smooth / arc）采样成折线；转弯点 pts 作为样条控制点或圆弧倒角点
-        const curve = curveLine(ctrl, seg.curve ?? 'smooth');
-        const latlngs = curve.map(lonLat);
-        if (latlngs.length < 2) continue;
-        const poly = L.polyline(latlngs, segStyle(l.color, seg.type ?? 'underground', selected, !futureMode && (aFuture || bFuture)));
-        // 点击线段：选择线路；已选中时在点击处的最近段添加转弯点（见 onLineClick）
-        poly.on('click', (e) => onLineClick(l.id, e.latlng));
-        poly.bindTooltip(l.name, { direction: 'center', className: 'line-label' });
-        poly.addTo(lineLayer);
+      // 整线控制点插值：全部为平滑段时，按站点与各段控制点整线 Hermite 插值，
+      // 地上/地下样式只影响显示，不阻断插值；任一段插值后其余段自动插值不断成折线；
+      // 起止切线沿首末控制弦，中间站取相邻弦角平分线。
+      const allSmooth = segs.length >= 2 && segs.every(
+        (s) => (s.curve ?? 'smooth') === 'smooth'
+          && !isFutureStop(l, s.a) && !isFutureStop(l, s.b)
+          && !(futureMode && (isRemovedStop(l, s.a) || isRemovedStop(l, s.b))),
+      );
+      const wholeInterp = allSmooth && (l.whole_interp === true || segs.every((s) => !(s.pts && s.pts.length)));
+      if (wholeInterp) {
+        // 与导出 tracks/spans 同源的整线插值曲线，再按段边界切片，保留高架/地面虚线样式
+        const detail = lineGeometryDetail(l, coordOf, segs);
+        for (let i = 0; i < segs.length; i++) {
+          const seg = segs[i];
+          if (!isVisibleSegment(l, seg)) continue;
+          const r = detail.segRanges[i];
+          if (!r) continue;
+          const slice = detail.path.slice(r.start, r.end + 1);
+          if (slice.length < 2) continue;
+          const poly = L.polyline(slice.map(lonLat), segStyle(l.color, seg.type ?? 'underground', selected, false));
+          poly.on('click', (e) => onLineClick(l.id, e.latlng));
+          if (i === 0) poly.bindTooltip(l.name, { direction: 'center', className: 'line-label' });
+          poly.addTo(lineLayer);
+        }
+      } else {
+        for (const seg of segs) {
+          const aFuture = isFutureStop(l, seg.a);
+          const bFuture = isFutureStop(l, seg.b);
+          // 现在模式：跳过含未来站的区间（只画已开通段）
+          if (!futureMode && (aFuture || bFuture)) continue;
+          // 未来模式：跳过含「未来撤销站」的区间（只画未来线位）
+          if (futureMode && (isRemovedStop(l, seg.a) || isRemovedStop(l, seg.b))) continue;
+          const ctrl: [number, number][] = [coordOf(seg.a), ...(seg.pts ?? []), coordOf(seg.b)];
+          // 按段线形（straight / smooth / arc）采样成折线；转弯点 pts 作为样条控制点或圆弧倒角点
+          const curve = curveLine(ctrl, seg.curve ?? 'smooth');
+          const latlngs = curve.map(lonLat);
+          if (latlngs.length < 2) continue;
+          const poly = L.polyline(latlngs, segStyle(l.color, seg.type ?? 'underground', selected, !futureMode && (aFuture || bFuture)));
+          // 点击线段：选择线路；已选中时在点击处的最近段添加转弯点（见 onLineClick）
+          poly.on('click', (e) => onLineClick(l.id, e.latlng));
+          poly.bindTooltip(l.name, { direction: 'center', className: 'line-label' });
+          poly.addTo(lineLayer);
+        }
       }
     } else {
       // 无 segments 台账的旧数据：按整条 lineGeometry / 站序画一条折线
       const latlngs = lineLatLngs(l, p);
-      if (latlngs.length < 2) continue;
-      const poly = L.polyline(latlngs, segStyle(l.color, 'underground', selected, !futureMode && !!l.is_future));
-      poly.on('click', (e) => onLineClick(l.id, e.latlng));
-      poly.bindTooltip(l.name, { direction: 'center', className: 'line-label' });
-      poly.addTo(lineLayer);
+      if (latlngs.length >= 2) {
+        const poly = L.polyline(latlngs, segStyle(l.color, 'underground', selected, !futureMode && !!l.is_future));
+        poly.on('click', (e) => onLineClick(l.id, e.latlng));
+        poly.bindTooltip(l.name, { direction: 'center', className: 'line-label' });
+        poly.addTo(lineLayer);
+      }
     }
+    // 选中线路时显示线路级自动生成的插值点（与保存/导出的轨道 polyline 同源）
+    if (selected && getState().tool === 'select') {
+      addInterpolationDots(lineGeometry(l, stationMap), lineLayer);
+    }
+  }
+}
+
+/**
+ * 把线路插值后实际生成的轨道采样点画成小白色圆点（仅可视化，不参与点击与拖动）。
+ * 低缩放下相邻采样点可能只有 1~2px，按屏幕像素间距抽稀，保证点位清晰可辨又不互相糊成一片。
+ * @param points 插值折线（lineGeometry / pendingGeometry 的输出，与导出 polyline 同源）
+ * @param layer 目标图层（线路层或预览层）
+ */
+function addInterpolationDots(points: [number, number][], layer: L.LayerGroup): void {
+  if (points.length < 2) return;
+  const minPx = 8;
+  let last: L.Point | null = null;
+  for (const pt of points) {
+    const screen = map.latLngToContainerPoint(lonLat(pt));
+    if (last && last.distanceTo(screen) < minPx) continue;
+    L.circleMarker(lonLat(pt), {
+      radius: 2.2,
+      color: '#fff',
+      weight: 1,
+      fillColor: '#fff',
+      fillOpacity: 0.95,
+      interactive: false,
+    }).addTo(layer);
+    last = screen;
   }
 }
 
@@ -675,12 +732,14 @@ function lineLatLngs(l: Line, p: Project): L.LatLngExpression[] {
     .filter((x): x is L.LatLngExpression => !!x);
 }
 
-// ---------- 转弯点（关键点）编辑 ----------
+// ---------- 曲线控制点（站点 + 段内转弯点）编辑 ----------
 //
-// 数据：转弯点存放在 LineSegment.pts（[经度, 纬度] 数组，顺序即从 seg.a 到 seg.b 的方向）。
-// 交互：只有「选择」工具 + 选中某条线路时才渲染 handle（每段每个 pts 一个）。点击 handle 将其设为
-//       selectedControlPoint；拖动时静默改坐标并由本模块立即重画线路（不进撤销栈每一步）；
-//       dragstart 记一次快照、dragend 置脏；选中后按 Delete 删除该点；点击已选中线路的曲线则在最近段追加新点。
+// 数据：线路曲线由「站点坐标」与 LineSegment.pts（[经度, 纬度]，顺序从 seg.a 到 seg.b）共同控制，
+//       站点本身就是控制点之一（纯平滑整线按整线 Hermite 插值穿过全部站点）。
+// 交互：只有「选择」工具 + 选中某条线路时才渲染控制点与淡虚线控制多边形；点击 handle 将其设为
+//       selectedControlPoint；拖动时静默改坐标并由本模块立即重画线路 / 站点（不进撤销栈每一步）；
+//       dragstart 记一次快照、dragend 置脏；选中转弯点后按 Delete 删除该点，选中站点控制点则
+//       按 Delete 删除站点；点击已选中线路的曲线则在最近段追加新转弯点。
 // 约束：拖动期间把 draggingControlPoint 置 true，renderControlPoints 会直接返回——
 //       否则 store 每次 emit 触发重绘会把正在拖的 handle 从图层移除，导致拖动中断。
 
@@ -692,20 +751,102 @@ function lineCoord(l: Line, name: string): [number, number] {
   return pc && pc.length >= 2 ? [pc[0], pc[1]] : [s.lon, s.lat];
 }
 
-/** 转弯点（关键点）handle 图标：白底圆点 + 线路色描边（选中为橙色放大）。 */
-function controlPointIcon(color: string, selected: boolean): L.DivIcon {
+/** 曲线控制点条目：站点控制点（方形锚点）或段内转弯点（圆形控制柄）。 */
+type CurveControlPoint =
+  | { kind: 'station'; station: string; coord: [number, number] }
+  | { kind: 'turn'; segIndex: number; ptIndex: number; coord: [number, number] };
+
+/** 当前时间轴模式下该段是否可见（与 renderLines 的可见性判定保持一致）。 */
+function isVisibleSegment(l: Line, seg: LineSegment): boolean {
+  const futureMode = getState().futureMode;
+  const isFutureStop = (name: string) => !!l.is_future || !!(l.future_stops && l.future_stops.includes(name));
+  const isRemovedStop = (name: string) => !!(l.removed_stops && l.removed_stops.includes(name));
+  if (!futureMode && (isFutureStop(seg.a) || isFutureStop(seg.b))) return false;
+  if (futureMode && (isRemovedStop(seg.a) || isRemovedStop(seg.b))) return false;
+  return true;
+}
+
+/**
+ * 按段序取选中线路在当前时间轴下可见的全部控制点（站点 + 段内转弯点）。
+ * 站点坐标优先取该线平台坐标，与曲线采样口径一致；相邻同名站点（环线闭合处）只保留一次，避免重叠 handle。
+ */
+function lineControlPoints(l: Line, p: Project): CurveControlPoint[] {
+  const stationMap = new Map(p.stations.map((s) => [s.name, s]));
+  const coordOf = (name: string): [number, number] => {
+    const s = stationMap.get(name);
+    if (!s) return [0, 0];
+    const pc = s.platform_coords?.[l.id];
+    return pc && pc.length >= 2 ? [pc[0], pc[1]] : [s.lon, s.lat];
+  };
+  const out: CurveControlPoint[] = [];
+  const segs = l.segments ?? [];
+  if (segs.length) {
+    let lastStation = '';
+    segs.forEach((seg, segIndex) => {
+      if (!isVisibleSegment(l, seg)) return;
+      if (seg.a !== lastStation) {
+        out.push({ kind: 'station', station: seg.a, coord: coordOf(seg.a) });
+        lastStation = seg.a;
+      }
+      (seg.pts ?? []).forEach((pt, ptIndex) => {
+        out.push({ kind: 'turn', segIndex, ptIndex, coord: [pt[0], pt[1]] });
+      });
+      out.push({ kind: 'station', station: seg.b, coord: coordOf(seg.b) });
+      lastStation = seg.b;
+    });
+  } else {
+    for (const name of l.station_ids) {
+      out.push({ kind: 'station', station: name, coord: coordOf(name) });
+    }
+  }
+  return out;
+}
+
+/**
+ * 曲线控制点 handle 图标：站点为方形锚点，段内转弯点为圆形控制柄，白底 + 线路色描边（选中为橙色放大）。
+ * @param color 线路颜色
+ * @param selected 是否为当前选中控制点
+ * @param isStation 是否为站点控制点
+ */
+function controlPointIcon(color: string, selected: boolean, isStation: boolean): L.DivIcon {
   const sz = selected ? 16 : 12;
   return L.divIcon({
-    className: 'control-point-handle' + (selected ? ' selected' : ''),
-    html: `<span style="border-color:${color}"></span>`,
+    className: 'control-point-handle' + (isStation ? ' station-cp' : '') + (selected ? ' selected' : ''),
+    html: `<span style="border-color:${selected ? '#f59e0b' : color}"></span>`,
     iconSize: [sz, sz],
     iconAnchor: [sz / 2, sz / 2],
   });
 }
 
 /**
- * 选中线路后渲染各段转弯点 handle（可拖动控制轨道半径 / 拐点位置）。
- * 跳过条件：正在拖动转弯点、非「选择」工具、未选中线路、线路无 segments。
+ * 拖动站点控制点时静默更新站点坐标（不 emit，避免重建正在拖动的 handle）。
+ * 非换乘站视为整站平移：主坐标与所有经过线路的 platform_coords 同步；
+ * 换乘站只改当前线路的平台坐标并重算主坐标，避免影响其它线路。
+ * @param lineId 当前编辑线路 id
+ * @param name 站点名
+ * @param coord 新的 [经度, 纬度]
+ */
+function moveLineStationControlPoint(lineId: string, name: string, coord: [number, number]): void {
+  const st = stationByName(name);
+  if (!st) return;
+  const p = getState().project;
+  if (stationLineIds(p, name).length >= 2) {
+    st.platform_coords = { ...(st.platform_coords ?? {}), [lineId]: coord };
+    recenterTransferStation(st);
+    return;
+  }
+  const pc: Record<string, [number, number]> = { ...(st.platform_coords ?? {}) };
+  for (const l of p.lines) {
+    if (l.station_ids.includes(name)) pc[l.id] = coord;
+  }
+  st.lon = coord[0];
+  st.lat = coord[1];
+  st.platform_coords = pc;
+}
+
+/**
+ * 选中线路后渲染全部曲线控制点（站点 + 各段转弯点）与淡虚线控制多边形。
+ * 跳过条件：正在拖动控制点、非「选择」工具、未选中线路。
  */
 function renderControlPoints(p: Project): void {
   controlPointLayer.clearLayers();
@@ -715,37 +856,68 @@ function renderControlPoints(p: Project): void {
   const selCp = getState().selectedControlPoint;
   if (!sel || sel.type !== 'line') return;
   const l = p.lines.find((x) => x.id === sel.name);
-  if (!l || !l.segments) return;
-  l.segments.forEach((seg, segIndex) => {
-    (seg.pts ?? []).forEach((pt, ptIndex) => {
-      // 当前选中的转弯点用橙色放大显示，其余用线路色
-      const isSel = !!selCp && selCp.lineId === l.id && selCp.segIndex === segIndex && selCp.ptIndex === ptIndex;
-      const cp = L.marker([pt[1], pt[0]], {
-        icon: controlPointIcon(isSel ? '#f59e0b' : l.color, isSel),
-        draggable: true,
-        bubblingMouseEvents: false,
-      });
-      cp.on('click', () => setSelectedControlPoint({ lineId: l.id, segIndex, ptIndex }));
-      // 拖动开始：上锁（跳过重绘）+ 记一次撤销快照
+  if (!l) return;
+  const cps = lineControlPoints(l, p);
+  // 控制多边形：按曲线控制点顺序连接，直观展示站点与转弯点共同决定线形
+  if (cps.length >= 2) {
+    L.polyline(cps.map((c) => lonLat(c.coord)), {
+      color: l.color,
+      weight: 1.5,
+      opacity: 0.45,
+      dashArray: '3 5',
+      interactive: false,
+    }).addTo(controlPointLayer);
+  }
+  for (const cpRef of cps) {
+    const isSel = !!selCp && selCp.lineId === l.id && (cpRef.kind === 'station'
+      ? selCp.station === cpRef.station
+      : selCp.segIndex === cpRef.segIndex && selCp.ptIndex === cpRef.ptIndex);
+    const cp = L.marker(lonLat(cpRef.coord), {
+      icon: controlPointIcon(l.color, isSel, cpRef.kind === 'station'),
+      draggable: true,
+      bubblingMouseEvents: false,
+      keyboard: false,
+    });
+    // 点击控制点高亮；拖动开始上锁并记一次撤销快照，拖动中静默改坐标并直接重画线路与站点
+    if (cpRef.kind === 'station') {
+      const ref = { lineId: l.id, station: cpRef.station };
+      cp.on('click', () => setSelectedControlPoint(ref));
       cp.on('dragstart', () => {
         draggingControlPoint = true;
         commitUndo();
       });
-      // 拖动中：静默写入新坐标（不 emit），由这里直接重画线路层，保证跟手且不重建 handle
+      cp.on('drag', () => {
+        const ll = cp.getLatLng();
+        moveLineStationControlPoint(l.id, cpRef.station, [ll.lng, ll.lat]);
+        renderLines(getState().project);
+        renderStations(getState().project);
+      });
+      cp.on('dragend', () => {
+        draggingControlPoint = false;
+        setSelectedControlPoint(ref);
+        markDirty();
+      });
+    } else {
+      const { segIndex, ptIndex } = cpRef;
+      const ref = { lineId: l.id, segIndex, ptIndex };
+      cp.on('click', () => setSelectedControlPoint(ref));
+      cp.on('dragstart', () => {
+        draggingControlPoint = true;
+        commitUndo();
+      });
       cp.on('drag', () => {
         const ll = cp.getLatLng();
         moveSegmentPt(l.id, segIndex, ptIndex, [ll.lng, ll.lat]);
         renderLines(getState().project);
       });
-      // 拖动结束：解锁、选中该点（便于随后 Delete 删除）、标脏让其他面板刷新
       cp.on('dragend', () => {
         draggingControlPoint = false;
-        setSelectedControlPoint({ lineId: l.id, segIndex, ptIndex });
+        setSelectedControlPoint(ref);
         markDirty();
       });
-      cp.addTo(controlPointLayer);
-    });
-  });
+    }
+    cp.addTo(controlPointLayer);
+  }
 }
 
 /** 点到线段距离（像素），点 / 线段均为容器像素坐标。 */
@@ -762,13 +934,41 @@ function pointSegDist(p: L.Point, a: L.Point, b: L.Point): number {
 
 /**
  * 找点击位置最近的段下标（距曲线像素容差内）。
- * 做法：把每段曲线采样点转到屏幕像素后逐小段求点到线段距离，取全段最小值；
+ * 整线控制点插值线路先用与渲染同源的整线曲线定位最近采样点，再映射到最近控制弦所属区间；
+ * 其余（导入实测轨道 / 直线 / 圆弧）逐段按曲线采样求点到线段距离。
  * 最近距离超过 12px 判定为「没点在线路上」，返回 -1。用于「点击已选中线路添加转弯点」定位插入段。
  */
 function nearestSegIndex(l: Line, latlng: L.LatLng): number {
   const tolerancePx = 12;
   const pt = map.latLngToContainerPoint(latlng);
   const segs = l.segments ?? [];
+  const coordOf = (name: string) => lineCoord(l, name);
+  // 全部为平滑段即按整线插值定位，地上/地下样式不阻断判断
+  const allSmooth = segs.length >= 2 && segs.every(
+    (s) => (s.curve ?? 'smooth') === 'smooth',
+  );
+  const wholeInterp = allSmooth && (l.whole_interp === true || segs.every((s) => !(s.pts && s.pts.length)));
+  if (wholeInterp) {
+    const chain = lineControlChain(l, coordOf, segs, (s) => isVisibleSegment(l, s));
+    const geom = trackCurve(chain.map((n) => n.pt));
+    let best = -1;
+    let bestD = Infinity;
+    for (let j = 0; j + 1 < geom.length; j++) {
+      const d = pointSegDist(pt, map.latLngToContainerPoint(lonLat(geom[j])), map.latLngToContainerPoint(lonLat(geom[j + 1])));
+      if (d < bestD) { bestD = d; best = j; }
+    }
+    if (bestD > tolerancePx || best < 0) return -1;
+    const anchor = map.latLngToContainerPoint(lonLat(geom[best]));
+    let segBest = -1;
+    let segD = Infinity;
+    for (let i = 0; i + 1 < chain.length; i++) {
+      const d = pointSegDist(anchor,
+        map.latLngToContainerPoint(lonLat(chain[i].pt)),
+        map.latLngToContainerPoint(lonLat(chain[i + 1].pt)));
+      if (d < segD) { segD = d; segBest = chain[i + 1].segIndex; }
+    }
+    return segBest;
+  }
   let best = -1;
   let bestD = Infinity;
   for (let i = 0; i < segs.length; i++) {
@@ -788,11 +988,27 @@ function nearestSegIndex(l: Line, latlng: L.LatLng): number {
   return bestD <= tolerancePx ? best : -1;
 }
 
-/** 画线草稿预览：虚线折线 + 起点圆点（在首次画线点击后由交互调用，store emit 时 render 也会重画）。 */
+/** 画线草稿预览：按当前线形插值的虚线 + 控制多边形 + 控制点（站点也是控制点）+ 起点圆点。 */
 function renderPreview(): void {
   previewLayer.clearLayers();
   const pl = getState().pendingLine;
   if (!pl || pl.geometry.length === 0) return;
+  // 控制多边形按「站点 → 段内转弯点 → 站点」顺序连接，与成线后显示的控制点一致
+  const cps: [number, number][] = [];
+  for (let i = 0; i < pl.station_ids.length; i++) {
+    const s = stationByName(pl.station_ids[i]);
+    if (s) cps.push([s.lon, s.lat]);
+    for (const tp of pl.turnPoints[i] ?? []) cps.push(tp);
+  }
+  if (cps.length >= 2) {
+    L.polyline(cps.map(lonLat), {
+      color: pl.color,
+      weight: 1.5,
+      opacity: 0.45,
+      dashArray: '3 5',
+      interactive: false,
+    }).addTo(previewLayer);
+  }
   const latlngs = pl.geometry.map(lonLat);
   L.polyline(latlngs, {
     color: pl.color,
@@ -800,7 +1016,27 @@ function renderPreview(): void {
     opacity: 0.7,
     dashArray: '8 6',
   }).addTo(previewLayer); // 预测的新线路走向
+  // 显示画线草稿自动生成的插值点，与成线后的轨道点口径一致
+  addInterpolationDots(pl.geometry, previewLayer);
   L.circleMarker(latlngs[0], { radius: 5, color: pl.color, fillColor: '#fff', fillOpacity: 1 }).addTo(previewLayer); // 起点
+  // 站点控制点（方形锚点）与段内转弯点（圆形控制柄），仅作预览展示
+  for (let i = 0; i < pl.station_ids.length; i++) {
+    const s = stationByName(pl.station_ids[i]);
+    if (s) {
+      L.marker(lonLat([s.lon, s.lat]), {
+        icon: controlPointIcon(pl.color, false, true),
+        interactive: false,
+        keyboard: false,
+      }).addTo(previewLayer);
+    }
+    for (const tp of pl.turnPoints[i] ?? []) {
+      L.marker(lonLat(tp), {
+        icon: controlPointIcon(pl.color, false, false),
+        interactive: false,
+        keyboard: false,
+      }).addTo(previewLayer);
+    }
+  }
 }
 
 // ---------- 交互 ----------
@@ -810,7 +1046,7 @@ function renderPreview(): void {
  *   - 地图 click：按当前工具分派 —— 建站 / 画线（Shift 加转弯点）/ 选择（点空白清空选区）；
  *   - mousemove：画线且已有落点时绘制「橡皮筋」预览线，否则清理；
  *   - 全局 keydown：Ctrl+Z 撤销、Ctrl+Shift+Z 或 Ctrl+Y 重做、Enter 完成画线、Esc 取消画线、
- *     Delete/Backspace 优先删除选中的转弯点，否则经 confirmNative 删除选中的站 / 线（输入框内不拦截）。
+ *     Delete/Backspace 优先删除选中的控制点（转弯点直接删、站点控制点走删除站点确认），否则经 confirmNative 删除选中的站 / 线（输入框内不拦截）。
  */
 function wireInteractions(): void {
   map.on('click', (e: L.LeafletMouseEvent) => {
@@ -829,11 +1065,23 @@ function wireInteractions(): void {
     }
   });
 
-  // 画线工具的橡皮筋线：从草稿最后一个落点连到鼠标
+  // 画线工具的橡皮筋线：最后落站 + 已加转弯点 + 鼠标按当前线形插值，预览与成线一致
   map.on('mousemove', (e: L.LeafletMouseEvent) => {
     const pl = getState().pendingLine;
-    if (getState().tool === 'line' && pl && pl.geometry.length > 0) {
-      drawHoverLine(pl.geometry[pl.geometry.length - 1], [e.latlng.lng, e.latlng.lat]);
+    if (getState().tool === 'line' && pl && pl.station_ids.length > 0) {
+      const lastIdx = pl.station_ids.length - 1;
+      const last = stationByName(pl.station_ids[lastIdx]);
+      const start: [number, number] = last ? [last.lon, last.lat] : [e.latlng.lng, e.latlng.lat];
+      const turns = pl.turnPoints[lastIdx] ?? [];
+      const mouse: [number, number] = [e.latlng.lng, e.latlng.lat];
+      // 平滑线形带上前一站作为切线参考，使橡皮筋在最后落站处与整线插值方向圆顺衔接
+      if (pl.curve === 'smooth') {
+        const prev = lastIdx > 0 ? stationByName(pl.station_ids[lastIdx - 1]) : null;
+        const ctrl: [number, number][] = prev ? [[prev.lon, prev.lat], start, ...turns, mouse] : [start, ...turns, mouse];
+        drawHoverLine(trackCurve(ctrl));
+      } else {
+        drawHoverLine(curveLine([start, ...turns, mouse], pl.curve));
+      }
     } else if (hoverLine) {
       clearHoverLine();
     }
@@ -862,9 +1110,12 @@ function wireInteractions(): void {
       setPendingLine(null);
       clearHoverLine();
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && getState().tool === 'select') {
-      // 优先删除选中的转弯点（关键点），否则删除选中的站 / 线
+      // 优先删除选中的控制点：转弯点直接移除；站点控制点走「删除站点」确认流程；否则删除选中的站 / 线
       const cp = getState().selectedControlPoint;
-      if (cp) {
+      if (cp && cp.station) {
+        setSelection({ type: 'station', name: cp.station });
+        deleteSelection();
+      } else if (cp && cp.segIndex !== undefined && cp.ptIndex !== undefined) {
         removeSegmentPt(cp.lineId, cp.segIndex, cp.ptIndex);
         setSelectedControlPoint(null);
       } else {
@@ -874,10 +1125,11 @@ function wireInteractions(): void {
   });
 }
 
-/** 画（或重画）画线橡皮筋：把旧线移除后按 from → to 新建一条灰色虚线。 */
-function drawHoverLine(from: [number, number], to: [number, number]): void {
+/** 画（或重画）画线橡皮筋：把旧线移除后按插值曲线点列新建一条灰色虚线。 */
+function drawHoverLine(points: [number, number][]): void {
   clearHoverLine();
-  hoverLine = L.polyline([lonLat(from), lonLat(to)], {
+  if (points.length < 2) return;
+  hoverLine = L.polyline(points.map(lonLat), {
     color: '#888',
     weight: 2,
     dashArray: '4 4',
@@ -986,7 +1238,7 @@ async function autoRenameStation(tempName: string, lat: number, lon: number): Pr
     pl.station_ids = pl.station_ids.map((n) => (n === tempName ? name : n));
     setPendingLine({ ...pl });
   }
-  showToast(`已自动识别站点名：${name}（可在信息页编辑）`);
+  showToast(`已自动识别站点名 ${name}（可在信息页编辑）`);
 }
 
 /** 新建一条空白画线草稿（分配新线路 id、取一个未占用的调色板颜色、沿用当前线形）。 */
@@ -1047,22 +1299,36 @@ function reverseSegmentsLocal(segs: LineSegment[]): LineSegment[] {
 }
 
 /**
- * 画线预览折线：站 + 转弯点控制序列按当前线形采样。
- * 控制点排列顺序：站0、站0→站1 的转弯点、站1、站1→站2 的转弯点 …（每次先压入站点，再压入属于该段之后的转弯点）。
- * 结果同时写入 pendingLine.geometry，供 renderPreview 与橡皮筋线的起点使用。
+ * 画线预览折线：按当前线形插值生成，与成线后的 lineGeometry 口径完全一致。
+ * 平滑线形按「站点 + 各段控制点」整线 Hermite 插值，任一段有控制点时其余段也自动插值不断成折线；
+ * 直线 / 圆弧线形逐段调用 curveLine（起点站 + 段内转弯点 + 终点站）。
+ * 单站草稿返回该站单点，供橡皮筋线起点使用；结果写入 pendingLine.geometry。
  */
 function pendingGeometry(pl: PendingLine): [number, number][] {
-  const p = getState().project;
-  const ctrl: [number, number][] = [];
   const coordOf = (name: string): [number, number] => {
-    const s = p.stations.find((x) => x.name === name);
+    const s = stationByName(name);
     return s ? [s.lon, s.lat] : [0, 0];
   };
-  for (let i = 0; i < pl.station_ids.length; i++) {
-    ctrl.push(coordOf(pl.station_ids[i]));
-    for (const t of pl.turnPoints[i] ?? []) ctrl.push(t);
+  if (pl.curve === 'smooth' && pl.station_ids.length >= 2) {
+    const ctrl: [number, number][] = [];
+    for (let i = 0; i < pl.station_ids.length; i++) {
+      ctrl.push(coordOf(pl.station_ids[i]));
+      for (const tp of pl.turnPoints[i] ?? []) ctrl.push(tp);
+    }
+    return trackCurve(ctrl);
   }
-  return curveLine(ctrl, pl.curve);
+  const pts: [number, number][] = [];
+  for (let i = 0; i + 1 < pl.station_ids.length; i++) {
+    const ctrl: [number, number][] = [
+      coordOf(pl.station_ids[i]),
+      ...(pl.turnPoints[i] ?? []),
+      coordOf(pl.station_ids[i + 1]),
+    ];
+    const curve = curveLine(ctrl, pl.curve);
+    pts.push(...(i === 0 ? curve : curve.slice(1)));
+  }
+  if (pts.length >= 2) return pts;
+  return pl.station_ids.length ? [coordOf(pl.station_ids[0])] : [];
 }
 
 /**
@@ -1102,7 +1368,7 @@ function handleLineClick(latlng: L.LatLng, shiftKey: boolean): void {
         pl.geometry = pendingGeometry(pl);
         setPendingLine({ ...pl });
         renderPreview();
-        showToast(`延长线路「${ending.line.name}」，继续点击站点（Enter 完成）`);
+        showToast(`延长线路 ${ending.line.name}，继续点击站点（Enter 完成）`);
         return;
       }
       // 点到当前选中线路的中间站 → 进入支线模式（从该分叉站另起一条新线）
@@ -1118,7 +1384,7 @@ function handleLineClick(latlng: L.LatLng, shiftKey: boolean): void {
           pl.geometry = pendingGeometry(pl);
           setPendingLine({ ...pl });
           renderPreview();
-          showToast(`从「${near}」分叉创建支线，继续点击站点（Enter 完成）`);
+          showToast(`从 ${near} 分叉创建支线，继续点击站点（Enter 完成）`);
           return;
         }
       }
@@ -1173,9 +1439,8 @@ export function finishPendingLine(): void {
     finishBranchLine(pl);
     return;
   }
-  // 普通新建：站序 → 区间台账，再按项目最新站点重算一次几何缓存
+  // 普通新建：站序 → 区间台账；upsertLine 的 markDirty 会按插值曲线自动生成轨道折线
   const segments = pendingToSegments(pl);
-  const stationMap = new Map(getState().project.stations.map((s) => [s.name, s]));
   const line: Line = {
     id: pl.id,
     name: pl.name.trim() || `线路 ${pl.id}`,
@@ -1183,14 +1448,15 @@ export function finishPendingLine(): void {
     station_ids: [...pl.station_ids],
     geometry: pl.geometry,
     segments,
+    // 平滑线形启用整线控制点插值：任一段加控制点后其余段也会自动插值
+    whole_interp: pl.curve === 'smooth' ? true : undefined,
   };
-  line.geometry = lineGeometry(line, stationMap);
   upsertLine(line);
   // 收尾：清预览、清草稿、退出画线工具
   clearHoverLine();
   setPendingLine(null);
   setTool('select');
-  showToast(`已创建线路「${line.name}」（左侧表单可随时改名 / 改色）`);
+  showToast(`已创建线路 ${line.name}（左侧表单可随时改名 / 改色）`);
 }
 
 /**
@@ -1221,11 +1487,12 @@ function finishExtendLine(pl: PendingLine): void {
     l.station_ids = [...newStations].reverse().concat(l.station_ids);
     l.segments = reverseSegmentsLocal(newSegs).concat(baseSegs);
   }
+  if (pl.curve === 'smooth') l.whole_interp = true;
   upsertLine(l);
   clearHoverLine();
   setPendingLine(null);
   setTool('select');
-  showToast(`已延长线路「${l.name}」`);
+  showToast(`已延长线路 ${l.name}`);
 }
 
 /**
@@ -1237,7 +1504,6 @@ function finishBranchLine(pl: PendingLine): void {
   const p = getState().project;
   const src = p.lines.find((x) => x.id === pl.branchFrom!.lineId);
   const segments = pendingToSegments(pl);
-  const stationMap = new Map(p.stations.map((s) => [s.name, s]));
   const line: Line = {
     id: pl.id,
     name: pl.name.trim() || (src ? `${src.name}支线` : '支线'),
@@ -1245,13 +1511,13 @@ function finishBranchLine(pl: PendingLine): void {
     station_ids: [...pl.station_ids],
     geometry: pl.geometry,
     segments,
+    whole_interp: pl.curve === 'smooth' ? true : undefined,
   };
-  line.geometry = lineGeometry(line, stationMap);
   upsertLine(line);
   clearHoverLine();
   setPendingLine(null);
   setTool('select');
-  showToast(`已创建支线「${line.name}」`);
+  showToast(`已创建支线 ${line.name}`);
 }
 
 /**
@@ -1263,14 +1529,14 @@ function deleteSelection(): void {
   const sel = getState().selection;
   if (!sel) return;
   if (sel.type === 'station') {
-    void confirmNative(`删除站点「${sel.name}」？`, '删除站点').then((ok) => {
+    void confirmNative(`删除站点 ${sel.name}？`, '删除站点').then((ok) => {
       if (!ok) return;
       removeStation(sel.name);
       setSelection(null);
     });
   } else if (sel.type === 'line') {
     const l = getState().project.lines.find((x) => x.id === sel.name);
-    void confirmNative(`删除线路「${l?.name ?? sel.name}」？`, '删除线路').then((ok) => {
+    void confirmNative(`删除线路 ${l?.name ?? sel.name}？`, '删除线路').then((ok) => {
       if (!ok) return;
       removeLine(sel.name);
       setSelection(null);
@@ -1335,13 +1601,13 @@ export function useSearchResult(h: SearchHit): void {
   if (existing) {
     flyTo(existing.lat, existing.lon);
     setSelection({ type: 'station', name });
-    showToast(`站点「${name}」已存在`);
+    showToast(`站点 ${name} 已存在`);
     return;
   }
   upsertStation({ name, lon: h.lon, lat: h.lat, city: getState().project.key_city });
   flyTo(h.lat, h.lon);
   setSelection({ type: 'station', name });
-  showToast(`已在「${name}」处新建站点`);
+  showToast(`已在 ${name} 处新建站点`);
 }
 
 // ---------- 线路配色 ----------

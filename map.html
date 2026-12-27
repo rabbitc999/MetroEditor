@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <!-- 城轨图册 · 交互式线网地图（D3 渲染）入口
      桌面壳「线路地图」功能页以 iframe 嵌入，通过 postMessage（metro:load / metro:path / metro:lines 等）接收数据与指令；
-     DOM 包含地图容器 #container、站点悬浮提示 #tooltip、票价区提示 #zone-tooltip 与站点信息面板 #info-panel。 -->
+     DOM 包含地图容器 #container、站点悬浮提示 #tooltip 与票价区提示 #zone-tooltip。 -->
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
@@ -29,11 +29,6 @@
   <div class="zone-meta"></div>
   <div class="zone-attributes"></div>
   <div class="zone-stations"></div>
-</div>
-
-<div id="info-panel">
-  <span class="close-btn" id="info-close">×</span>
-  <div id="info-content"></div>
 </div>
 
 <script src="/vendor/d3.min.js"></script>

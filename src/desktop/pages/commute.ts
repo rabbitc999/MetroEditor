@@ -23,8 +23,8 @@ import { MetroPlanner } from '../planner';
 async function render(content: HTMLElement, ctx: PageContext) {
   // ---------- 读取已保存的常用地址 ----------
   const saved = (await ctx.load<Record<string, any>>('commute', {})) || {};
-  const home = UI.el('input', { type: 'text', value: saved.home || '', placeholder: '例如：天通苑北' });
-  const work = UI.el('input', { type: 'text', value: saved.work || '', placeholder: '例如：国贸' });
+  const home = UI.el('input', { type: 'text', value: saved.home || '', placeholder: '例如 天通苑北' });
+  const work = UI.el('input', { type: 'text', value: saved.work || '', placeholder: '例如 国贸' });
   const result = UI.el('div');
   const wrap = UI.el('div');
 
@@ -53,7 +53,7 @@ async function render(content: HTMLElement, ctx: PageContext) {
     ]));
     // 44 = 22 天 × 每天往返 2 趟，即每月单程总次数。
     result.appendChild(UI.el('div', { class: 'small muted', style: { marginTop: '10px' },
-      text: '按每月 22 天、每天往返 2 次估算：约 ' + UI.fmtKm(r.distance * 44) + ' / 月，¥' + (r.fare * 44).toFixed(1) + ' / 月' }));
+      text: '按每月 22 天、每天往返 2 次估算，约 ' + UI.fmtKm(r.distance * 44) + ' / 月，¥' + (r.fare * 44).toFixed(1) + ' / 月' }));
   }
 
   // ---------- 页面装配：地址表单 + 结果区 ----------

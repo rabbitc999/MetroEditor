@@ -30,11 +30,19 @@ export interface Selection {
   name: string; // station name 或 line id
 }
 
-/** 某个转弯点（关键点）的定位：线路 id + 段下标 + 段内转弯点下标。 */
+/**
+ * 某个曲线控制点的定位：
+ *   - 段内转弯点：lineId + segIndex + ptIndex；
+ *   - 站点控制点（站点本身也是控制点）：lineId + station。
+ */
 export interface ControlPointRef {
   lineId: string;
-  segIndex: number;
-  ptIndex: number;
+  /** 段内转弯点所在的段下标（站点控制点时为 undefined） */
+  segIndex?: number;
+  /** 段内转弯点在 seg.pts 中的下标（站点控制点时为 undefined） */
+  ptIndex?: number;
+  /** 站点控制点对应的站名（段内转弯点时为 undefined） */
+  station?: string;
 }
 
 /**
@@ -76,7 +84,7 @@ interface StoreState {
   futureMode: boolean;
   /** 当前绘线线形。 */
   curve: CurveMode;
-  /** 选中的转弯点（关键点），用于拖动 / 删除。 */
+  /** 选中的曲线控制点（站点控制点或段内转弯点），用于高亮 / 拖动 / 删除。 */
   selectedControlPoint: ControlPointRef | null;
 }
 
@@ -118,9 +126,25 @@ function emit() {
 
 // ---------- 基础 setter（改字段后 emit） ----------
 
+/**
+ * 按插值曲线重算全部线路的缓存折线（geometry）。
+ * 区间台账 segments 的线形与转弯点是轨道的唯一真源：编辑完成后统一刷新，
+ * 保证导出的 tracks.path 与 direction[].station[].next 里程始终跟随最新插值曲线，
+ * 不再沿用导入或画线时固化的旧折线。
+ * @param p 当前项目（原地更新每条线路的 geometry）
+ */
+export function refreshLineGeometries(p: Project): void {
+  const stationMap = new Map(p.stations.map((s) => [s.name, s]));
+  for (const l of p.lines) {
+    l.geometry = lineGeometry(l, stationMap);
+  }
+}
+
 /** 整体替换项目（新建 / 打开 / 导入 / 载入宿主数据）：同时重置选区、画线草稿、脏标记与撤销/重做栈。 */
 export function setProject(p: Project) {
   state.project = p;
+  // 载入时按插值曲线规范化缓存折线，但不置脏，避免刚导入就提示未保存
+  refreshLineGeometries(p);
   state.selection = null;
   state.pendingLine = null;
   state.dirty = false;
@@ -174,14 +198,15 @@ export function setCurve(c: CurveMode) {
   emit();
 }
 
-/** 选中 / 取消选中某个转弯点（关键点），用于高亮、拖动及 Delete 删除。 */
+/** 选中 / 取消选中某个曲线控制点（站点或转弯点），用于高亮、拖动及 Delete 删除。 */
 export function setSelectedControlPoint(ref: ControlPointRef | null) {
   state.selectedControlPoint = ref;
   emit();
 }
 
-/** 标记项目有未保存修改并通知（嵌入桥据此把 dirty 同步给宿主）。 */
+/** 标记项目有未保存修改并通知（嵌入桥据此把 dirty 同步给宿主）；同时按插值曲线刷新轨道折线。 */
 export function markDirty() {
+  refreshLineGeometries(state.project);
   state.dirty = true;
   emit();
 }
@@ -219,13 +244,12 @@ function takeSnapshot(): Snapshot {
   return { project: JSON.parse(JSON.stringify(state.project)), selection: state.selection };
 }
 
-/** 用快照覆盖当前状态：丢弃画线草稿、置脏并通知重绘。 */
+/** 用快照覆盖当前状态：丢弃画线草稿、刷新轨道折线、置脏并通知重绘。 */
 function restore(s: Snapshot) {
   state.project = s.project;
   state.selection = s.selection;
   state.pendingLine = null;
-  state.dirty = true;
-  emit();
+  markDirty();
 }
 
 /** 记录一次编辑前的快照（供撤销）；压栈时同步清空重做栈。 */
@@ -305,7 +329,7 @@ export function upsertStation(s: Station) {
  *   - 若被删的是线路端点（或环线的闭合点），则相应去掉首/尾区间，不做额外重连；
  *   - 主线段 segments 与未来方向段 future_segments 各自按其站序独立处理；
  *   - 被删站还要从未来站序、未来停靠、撤销站、停靠站、待开通站、交路站序中一并剔除；
- *   - 末尾用 lineGeometry 重算缓存的 l.geometry，使导出的 tracks.path 与站间距计算和重连后的几何一致；
+ *   - 末尾按 markDirty 统一以插值曲线重算缓存折线，使导出的 tracks.path 与站间距计算一致；
  *   - 若当前选中的正是该站，清空选区。
  */
 export function removeStation(name: string) {
@@ -340,8 +364,6 @@ export function removeStation(name: string) {
     if (l.express_stops) l.express_stops = l.express_stops.filter((n) => n !== name);
     if (l.pending) l.pending = l.pending.filter((n) => n !== name);
     if (l.routings) l.routings = l.routings.map((r) => ({ ...r, stations: r.stations.filter((n) => n !== name) }));
-    // 同步缓存折线，使导出 tracks.path 与站间距计算与重连后的几何一致
-    l.geometry = lineGeometry(l, stationMap);
   }
   p.stations = p.stations.filter((s) => s.name !== name);
   if (state.selection?.type === 'station' && state.selection.name === name) state.selection = null;
@@ -434,11 +456,16 @@ export function moveSegmentPt(lineId: string, segIndex: number, ptIndex: number,
   );
 }
 
-/** 在某段添加一个转弯点（关键点）。 */
+/** 在某段添加一个转弯点（控制点）。 */
 export function addSegmentPt(lineId: string, segIndex: number, pt: [number, number]) {
+  const l = state.project.lines.find((x) => x.id === lineId);
   mutateSegment(lineId, segIndex, (seg) => {
     seg.pts = seg.pts ?? [];
     seg.pts.push([pt[0], pt[1]]);
+    // 对全平滑线路自动启用整线插值：新控制点立即改变曲线，其余段也不会退回逐段直线
+    if (l && (l.segments ?? []).every((s) => (s.curve ?? 'smooth') === 'smooth')) {
+      l.whole_interp = true;
+    }
   });
 }
 

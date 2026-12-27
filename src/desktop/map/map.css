@@ -1,7 +1,7 @@
 /* ============================================================
    Metro View · 地图 iframe 样式（src/desktop/map/map.css）
    用途：map.html（D3 线路图渲染器）与各页面嵌入的地图 iframe 内部样式——
-         画布容器、线路图例、站点/区域提示浮窗、站点信息面板、D3 元素（线路/站点/站名）、
+         画布容器、线路图例、站点/区域提示浮窗、D3 元素（线路/站点/站名）、
          加载遮罩、服务图例，以及浅色/深色主题变量。
    来源：继承自 MetroDesktop / web 地图渲染器，仅服务 iframe 内部，不与桌面壳页面共享。
    ============================================================ */
@@ -272,51 +272,6 @@ body {
     box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
 }
 
-/* ---------- 信息面板 ---------- */
-#info-panel {
-    position: absolute;
-    bottom: 100px;
-    right: 20px;
-    background: white;
-    padding: 14px 18px;
-    border-radius: 10px;
-    box-shadow: 0 4px 20px rgba(0, 0, 0, 0.25);
-    max-width: 260px;
-    font-size: 13px;
-    display: none;
-    z-index: 20;
-    border-left: 5px solid #FF4500;
-    backdrop-filter: blur(4px);
-}
-
-#info-panel .close-btn {
-    float: right;
-    cursor: pointer;
-    color: #999;
-    font-weight: bold;
-    font-size: 16px;
-    line-height: 1;
-    margin-top: -2px;
-}
-
-#info-panel .close-btn:hover {
-    color: #333;
-}
-
-#info-content {
-    margin-top: 2px;
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-}
-
-#info-content .line-tag-container {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 4px;
-    margin-top: 4px;
-}
-
 /* ---------- D3 元素样式 ---------- */
 .station {
     cursor: pointer;
@@ -393,14 +348,6 @@ body {
         width: 16px;
         height: 3px;
         margin-right: 6px;
-    }
-
-    #info-panel {
-        right: 12px;
-        bottom: 80px;
-        max-width: 200px;
-        font-size: 12px;
-        padding: 10px 14px;
     }
 
     #loading {

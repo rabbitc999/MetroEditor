@@ -7,6 +7,7 @@
  * 消息桥协议（均为 `window.postMessage`，type 前缀 `metro-editor:`）：
  *   宿主 → 编辑器（本文件处理）
  *     · { type:'metro-editor:load', raw }                 载入一份 MetroAndroid/编辑器 JSON（导入 → 写入 store → 适配视野）
+ *     · { type:'metro-editor:markSaved' }                 宿主已把内容写入地图库，清除编辑器脏标记
  *     · { type:'metro-editor:confirmResult', id, ok }      回传原生确认框结果（转交 dialogs.resolveNativeConfirm）
  *     · { type:'metro-editor:cmd', cmd }                   命令：undo / redo / requestRaw / markSaved，
  *                                                          其余值按 `#btn-<cmd>` 查找工具栏按钮并触发点击（转发给 UI）
@@ -16,6 +17,7 @@
  *     · { type:'metro-editor:error', message }             载入失败原因
  *     · { type:'metro-editor:dirty', dirty }               未保存标记（宿主在切页/退出时据此弹保存确认）
  *     · { type:'metro-editor:raw', raw, name }             当前项目导出后的完整 JSON（防抖 200ms 回传）
+ *     · { type:'metro-editor:save', raw, name }            编辑器内点击「保存」，请求宿主写入其地图库
  *
  * 约定：所有 postMessage 都发往 `'*'`（本地 iframe，无需校验源）；导出失败只打日志，不打断编辑。
  */
@@ -23,7 +25,7 @@
 import { exportMetro, importMetro } from '../shared/metro';
 import { resolveNativeConfirm } from './dialogs';
 import { fitProject } from './map';
-import { getState, markSaved, redo, setProject, subscribe, undo } from './store';
+import { getState, markSaved, redo, refreshLineGeometries, setProject, subscribe, undo } from './store';
 
 /** 宿主/自身消息的宽松结构：按 type、cmd 分派，其余字段随消息类型而定。 */
 type EmbedMessage = { type?: string; cmd?: string; raw?: any; name?: string; id?: number; ok?: boolean };
@@ -33,6 +35,16 @@ function post(msg: Record<string, unknown>): void {
   if (window.parent && window.parent !== window) {
     window.parent.postMessage(msg, '*');
   }
+}
+
+/**
+ * 嵌入模式下点击「保存」：按最新插值曲线刷新轨道 polyline，导出完整 JSON 并请求宿主写入地图库。
+ * 编辑器自身不落盘到独立的 projects 目录，由宿主按 `<城市>_编辑.json` 保存并回传 markSaved 清脏。
+ */
+export function saveToHost(): void {
+  const p = getState().project;
+  refreshLineGeometries(p);
+  post({ type: 'metro-editor:save', raw: exportMetro(p), name: p.key_city || '' });
 }
 
 /**
@@ -50,6 +62,8 @@ export function initEmbedBridge(): void {
   const sendRaw = () => {
     try {
       const p = getState().project;
+      // 回传给宿主的 JSON 也按最新插值曲线更新轨道 polyline，保证宿主保存的 tracks.path 与曲线一致
+      refreshLineGeometries(p);
       post({ type: 'metro-editor:raw', raw: exportMetro(p), name: p.key_city || '' });
     } catch (e) {
       console.error('回传编辑器数据失败', e);
@@ -80,12 +94,18 @@ export function initEmbedBridge(): void {
       }
       return;
     }
-    // 2) 原生确认框结果：解除 dialogs 中挂起的 confirmNative Promise
+    // 2) 宿主已落盘：清除编辑器脏标记并同步给宿主
+    if (msg.type === 'metro-editor:markSaved') {
+      markSaved();
+      sendDirty();
+      return;
+    }
+    // 3) 原生确认框结果：解除 dialogs 中挂起的 confirmNative Promise
     if (msg.type === 'metro-editor:confirmResult' && typeof msg.id === 'number') {
       resolveNativeConfirm(msg.id, !!msg.ok);
       return;
     }
-    // 3) 顶栏命令：撤销/重做/取数据/清除脏标记由本模块直接处理；
+    // 4) 顶栏命令：撤销/重做/取数据/清除脏标记由本模块直接处理；
     //    其余命令（新建、打开、保存、导出、票价、导航、简图、未来模式等）转发为工具栏按钮点击，
     //    复用 ui.ts 已绑定的行为，避免两处各维护一套逻辑。
     if (msg.type === 'metro-editor:cmd') {

@@ -85,7 +85,7 @@ function renderDetail(content, ctx, id) {
   const data = ctx.data;
   const line = (data.raw.lines || {})[id];
   if (!line) {
-    content.appendChild(UI.empty('当前地图没有线路：' + id));
+    content.appendChild(UI.empty('当前地图没有线路 ' + id));
     return;
   }
   // ---------- 线路概览卡片（里程/开通年份/速度/编组 + 状态标签） ----------
@@ -109,13 +109,15 @@ function renderDetail(content, ctx, id) {
   if (dirs.length) dirs.forEach((dir, i) => wrap.appendChild(directionCard(ctx, id, dir, i)));
   else wrap.appendChild(UI.empty('当前时间轴下该线路暂不可见'));
 
-  // ---------- 运营时间（open_times 中除 line_id 外的字段逐行展开） ----------
+  // ---------- 运营时间（open_times 字段转中文标签展示） ----------
   const open = (data.raw.open_times || []).find(o => o.line_id === id);
   if (open) {
+    const labels = { start_time: '首班时间', end_time: '末班时间' };
     const rows = [];
     for (const key of Object.keys(open)) {
       if (key === 'line_id') continue;
-      rows.push(UI.row(key, typeof open[key] === 'object' ? JSON.stringify(open[key]) : String(open[key])));
+      const label = labels[key] || key;
+      rows.push(UI.row(label, typeof open[key] === 'object' ? JSON.stringify(open[key]) : String(open[key])));
     }
     wrap.appendChild(UI.card('运营时间', rows));
   }

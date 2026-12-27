@@ -1,9 +1,11 @@
-// 曲线几何算法（移植自 city-and-metro 的 metro.js，适配经纬度平面坐标）。
+// 曲线几何算法（适配经纬度平面坐标）。
 // 三种线形：
 //   - straight：折线直连（穿过所有控制点）
-//   - smooth  ：夹紧均匀三次 B 样条（转弯点作控制柄，曲线不穿过转弯点，画大半径弯）
+//   - smooth  ：夹紧均匀三次 B 样条（导入地图逐段还原实测轨道时使用）
 //   - arc     ：直线 + 圆弧（转弯点圆弧倒角，半径自动取放得下的最大值）
-// 另提供 trackCurve（分段三次 Hermite，曲线穿过所有控制点）作为备用。
+// 整线控制点插值使用 trackCurve（分段三次 Hermite，穿过所有站点与控制点）：
+// 起点切线沿第一条控制弦、终点切线沿最后一条控制弦，闭合线路首尾切线取两者角平分线，
+// 保证任一段插值后其余段连续平滑而不退化为折线。
 // 模块职责：把少量控制点（站点 + 站间转弯点）离散化为可渲染的高密度折线。
 // 使用层：src/shared/metro.ts（导入还原、线段重连、折线渲染）、src/web 地图绘制与编辑器画线。
 // 关键约定：
@@ -80,9 +82,12 @@ function arcTo(out: Pt[], A: Pt, tA: Pt, B: Pt, step: number): Pt {
 
 /**
  * 分段三次 Hermite：曲线穿过所有控制点，切线取相邻弦方向的角平分线。
- * 算法说明：首点切线取第一条弦方向、末点取最后一条弦方向，中间点取前后两条弦单位向量之和的归一化方向；
- * 每段按三次 Hermite 基函数（h00/h10/h01/h11）插值，切线长度取该段弦长 L，
- * 因此曲线严格穿过每个控制点；仅两个控制点时退化为直线采样。
+ * 算法说明：
+ *   - 开放线路：首点切线严格沿第一条控制弦（起点方向约束），末点切线严格沿最后一条控制弦（终点方向约束），
+ *     中间点取前后两条弦单位向量之和的归一化方向，保证相邻段在站点 / 控制点处方向连续（C1）；
+ *   - 闭合线路（首尾控制点重合）：首尾切线统一取第一条弦与最后一条弦的角平分线，避免闭合接缝处出现折角；
+ *   - 每段按三次 Hermite 基函数（h00/h10/h01/h11）插值，切线长度取该段弦长 L，
+ *     因此曲线严格穿过每个控制点；仅两个控制点时退化为直线采样。
  * @param ctrl 控制点序列（站坐标 + 转弯点），至少 2 个点才有曲线意义
  * @param step 采样步长（度），默认 CURVE_STEP
  * @returns 采样折线，含起点与终点
@@ -91,9 +96,13 @@ export function trackCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   const n = ctrl.length;
   if (n < 2) return ctrl.map((p) => [p[0], p[1]]);
   const dir = (i: number): Pt => unit(ctrl[i + 1][0] - ctrl[i][0], ctrl[i + 1][1] - ctrl[i][1]);
+  const closed = n >= 4 && dist(ctrl[0], ctrl[n - 1]) < 1e-9;
   const T: Pt[] = [];
   for (let i = 0; i < n; i++) {
-    if (i === 0) T.push(dir(0));
+    if (closed && (i === 0 || i === n - 1)) {
+      const a = dir(0), b = dir(n - 2);
+      T.push(unit(a[0] + b[0], a[1] + b[1]));
+    } else if (i === 0) T.push(dir(0));
     else if (i === n - 1) T.push(dir(n - 2));
     else {
       const a = dir(i - 1), b = dir(i);
@@ -237,6 +246,23 @@ export function arcCurve(ctrl: Pt[], step: number = CURVE_STEP): Pt[] {
   }
   arcLine(out, cur, [ctrl[n - 1][0], ctrl[n - 1][1]], step);
   return out;
+}
+
+/**
+ * 计算 trackCurve 输出折线中每个控制点对应的采样下标（供按段切分整线插值曲线）。
+ * trackCurve 对第 i 条控制弦输出 k_i = max(1, ceil(L_i / step)) 个点（不含弦末点），最后再补一个终点；
+ * 因此 controlIndex[i] 恰好是整线折线上第 i 个控制点的位置。
+ * @param ctrl 控制点序列
+ * @param step 采样步长（需与 trackCurve 一致）
+ * @returns 与控制点等长的下标数组
+ */
+export function trackCurveSampleIndex(ctrl: Pt[], step: number = CURVE_STEP): number[] {
+  const idx: number[] = [0];
+  for (let i = 0; i + 1 < ctrl.length; i++) {
+    const k = Math.max(1, Math.ceil(dist(ctrl[i], ctrl[i + 1]) / step));
+    idx.push(idx[idx.length - 1] + k);
+  }
+  return idx;
 }
 
 // ---------- 线形分发与选项 ----------

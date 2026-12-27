@@ -68,7 +68,7 @@ function renderDetail(content, ctx, name) {
   const data = ctx.data;
   const st = data.stationByName.get(name);
   if (!st) {
-    content.appendChild(UI.empty('当前地图中没有站点：' + name));
+    content.appendChild(UI.empty('当前地图中没有站点 ' + name));
     return;
   }
   const wrap = UI.el('div');
@@ -106,7 +106,7 @@ function renderDetail(content, ctx, name) {
     ]),
     tagBox,
     st.otherNames && st.otherNames.length
-      ? UI.el('div', { class: 'small muted', style: { marginTop: '10px' }, text: '曾用名 / 别名：' + st.otherNames.join('、') })
+      ? UI.el('div', { class: 'small muted', style: { marginTop: '10px' }, text: '曾用名 / 别名 ' + st.otherNames.join('、') })
       : null
   ]));
 
@@ -116,11 +116,11 @@ function renderDetail(content, ctx, name) {
       // 设为起点：写入 ctx.state.start，查询页渲染时会读取该值作为起点初值。
       UI.button('设为起点', () => {
         ctx.state.start = name;
-        ctx.toast('已设为起点：' + name);
+        ctx.toast('已设为起点 ' + name);
       }),
       UI.button('设为终点', () => {
         ctx.state.end = name;
-        ctx.toast('已设为终点：' + name);
+        ctx.toast('已设为终点 ' + name);
       }, 'secondary'),
       // 从这里出发：设为起点并直接跳到查询页。
       UI.button('从这里出发', () => {
@@ -144,8 +144,11 @@ function renderDetail(content, ctx, name) {
       const label = (detail && detail.name) ||
         ((data.transferTypes && data.transferTypes.get(t.type) &&
           data.transferTypes.get(t.type).name) || '站内换乘');
+      // 换乘双方用线路名展示，避免直接露出 B8 / B12 这类内部线路 ID
+      const fromName = ((data.raw.lines || {})[t.from] || {}).name || t.from || '—';
+      const toName = ((data.raw.lines || {})[t.to] || {}).name || t.to || '—';
       return UI.row(
-        (t.from || '—') + ' → ' + (t.to || '—'),
+        fromName + ' → ' + toName,
         UI.fmtMinutes(detail.seconds) + ' · ' + label
       );
     });
@@ -187,7 +190,9 @@ function renderList(content: HTMLElement, ctx: PageContext) {
       text: '共 ' + hits.length + ' 个站点' }));
     hits.slice(0, 300).forEach(name => {
       const lines = D.stationLines(ctx.data, name);
-      const sub = lines.map(id => ((ctx.data.raw.lines || {})[id] || {}).name || id).join('、');
+      // 同名线路可能对应不同线路 ID（如支线/交路），展示时再按名称去重并保留首次顺序
+      const names = Array.from(new Set(lines.map(id => ((ctx.data.raw.lines || {})[id] || {}).name || id)));
+      const sub = names.join('、');
       list.appendChild(T.stationItem(ctx, name, sub));
     });
   }

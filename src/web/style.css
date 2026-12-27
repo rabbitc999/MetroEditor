@@ -1,7 +1,6 @@
 /* ============================================================
    Metro Editor · 界面样式
-   设计系统取自「城市与地铁」(city-and-metro)：毛玻璃 HUD、
-   pill、seg-ctl、btn、tag、badge，全屏地图 + 浮动面板。
+   界面包含毛玻璃 HUD、pill、seg-ctl、btn、tag、badge，全屏地图 + 浮动面板。
 
    适用：src/web 下线路编辑器（editor.html / index.html）及其嵌入 iframe 的界面；
    主题：浅色，主色 --accent #2f6fa8、辅助 --teal #2a9d8f，圆角 14px。
@@ -411,6 +410,9 @@ kbd {
 }
 .control-point-handle:hover span { box-shadow: 0 0 0 2px var(--accent), 0 0 0 1.5px rgba(0, 0, 0, 0.35); }
 .control-point-handle.selected span { box-shadow: 0 0 0 2px var(--bad), 0 0 0 1.5px rgba(0, 0, 0, 0.35); }
+/* 站点控制点用方形锚点，与段内圆形转弯点区分 */
+.control-point-handle.station-cp { border-radius: 3px; }
+.control-point-handle.station-cp span { border-radius: 2px; border-width: 3px; }
 
 .station-label {
   background: transparent !important; border: none !important; box-shadow: none !important;

@@ -8,13 +8,14 @@
  *
  * ===== 消息桥协议（方向：宿主 → 编辑器，即 parent → iframe）=====
  *   metro-editor:load          { raw, name }      把当前浏览地图 JSON 载入编辑器；编辑器回 loaded 或 error
- *   metro-editor:cmd           { cmd }            顶栏命令：import / save / export / undo / redo / requestRaw
- *                                                 （undo/redo/requestRaw 由 embedBridge 直接处理，其余模拟点击编辑器内 #btn-<cmd>）
+ *   metro-editor:cmd           { cmd }            顶栏命令：import / save / export / undo / redo / requestRaw / markSaved
+ *                                                 （undo/redo/requestRaw/markSaved 由 embedBridge 直接处理，其余模拟点击编辑器内 #btn-<cmd>）
  *   metro-editor:markSaved     -                  通知编辑器本次内容已落盘，用于清除脏标记
  *   metro-editor:confirmResult { id, ok }         回传宿主原生确认框结果，解除编辑器内挂起的确认 Promise
  *
  * ===== 消息桥协议（方向：编辑器 → 宿主，即 iframe → parent）=====
  *   metro-editor:raw     { raw, name }    导出后的最新地图 JSON 与城市名；变更后约 200ms 防抖推送，requestRaw 时立即回传
+ *   metro-editor:save    { raw, name }    编辑器内点击「保存」，请求宿主把最新 JSON 写入地图库
  *   metro-editor:dirty   { dirty }        脏标记变化（有未保存改动为 true）；宿主据此登记 saveEditor 供离开/退出确认
  *   metro-editor:loaded  { name }         载入当前地图成功
  *   metro-editor:error   { message }      载入或操作失败
@@ -35,7 +36,7 @@ import type { PageContext } from '../types';
 /**
  * 宿主编解码的 postMessage 消息体（两侧字段均可选，按 type 区分）：
  * - 宿主→编辑器：type='metro-editor:load' | 'metro-editor:cmd' | 'metro-editor:markSaved' | 'metro-editor:confirmResult'
- * - 编辑器→宿主：type='metro-editor:raw' | 'metro-editor:dirty' | 'metro-editor:loaded' | 'metro-editor:error' | 'metro-editor:confirm'
+ * - 编辑器→宿主：type='metro-editor:raw' | 'metro-editor:save' | 'metro-editor:dirty' | 'metro-editor:loaded' | 'metro-editor:error' | 'metro-editor:confirm'
  */
 interface EditorMessage {
   type?: string;
@@ -90,73 +91,82 @@ function render(content: HTMLElement, ctx: PageContext): void {
     if (frame.contentWindow) frame.contentWindow.postMessage(msg, '*');
   };
   /**
-   * 发送 metro-editor:cmd 命令：import/save/export 由编辑器内对应按钮响应，
-   * undo/redo/requestRaw 由 embedBridge 直接处理。
+   * 发送 metro-editor:cmd 命令：import/export 由编辑器内对应按钮响应，
+   * undo/redo/requestRaw/markSaved 由 embedBridge 直接处理。
    * @param {string} name 命令名
    */
   const cmd = (name: string) => post({ type: 'metro-editor:cmd', cmd: name });
 
   /**
-   * 保存编辑器内容并同步到宿主浏览数据；返回是否保存成功。
-   * 流程（供 App 的未保存确认调用）：
-   *   1. 临时监听消息，依次下发 requestRaw（取最新 JSON）与 save（让编辑器落盘并清脏标记）；
-   *   2. 收到 metro-editor:raw 暂存 latestRaw，收到 dirty=false 视为已保存；
-   *   3. 两者齐备后调用 ctx.loadData('<名称>_编辑.json', latestRaw) 写入宿主地图库，
-   *      并通知编辑器已保存（metro-editor:markSaved）；
-   *   4. 收到 metro-editor:error 直接返回 false；10 秒超时按「已保存且拿到数据」判定。
-   * @return {Promise<boolean>} true 表示可安全离开编辑器
+   * 把编辑器导出的 JSON 写入宿主地图库（<城市>_编辑.json），并通知编辑器清脏。
+   * 宿主保存不依赖编辑器内部的独立项目存储，直接走 ctx.loadData 更新当前浏览数据。
+   * @param {unknown} raw 编辑器导出的完整地图 JSON
+   * @param {string} name 编辑器回传的城市名
+   * @return {Promise<boolean>} 写入成功返回 true
    */
-  const saveEditor = (): Promise<boolean> => new Promise((resolve) => {
-    // 从未收到过编辑器数据时无需保存，直接放行。
-    if (latestRaw == null) { resolve(true); return; }
+  const persistRaw = async (raw: unknown, name: string): Promise<boolean> => {
+    try {
+      const base = (name || ctx.state.mapName || '编辑地图').replace(/\.json$/i, '');
+      const fileName = base + '_编辑.json';
+      // 早期保存的编辑地图可能已丢失背景，若宿主当前地图带有背景几何则补回
+      const obj = raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : null;
+      const hostBg = ctx.state.raw?.background;
+      if (obj && (!obj.background || Object.keys(obj.background as Record<string, unknown>).length === 0)
+        && hostBg && Object.keys(hostBg).length > 0) {
+        obj.background = hostBg;
+      }
+      await ctx.loadData(fileName, raw);
+      latestRaw = raw;
+      latestName = name;
+      post({ type: 'metro-editor:markSaved' });
+      ctx.toast('已保存为 ' + fileName);
+      return true;
+    } catch (e) {
+      ctx.toast('保存失败，' + (e as Error).message);
+      return false;
+    }
+  };
+
+  /**
+   * 保存编辑器内容并同步到宿主地图库；返回是否保存成功。
+   * 流程（供顶栏「保存」与 App 的未保存确认调用）：
+   *   1. 下发 requestRaw 取编辑器最新 JSON（导出前编辑器已按插值曲线刷新轨道 polyline）；
+   *   2. 收到 metro-editor:raw 后调用 persistRaw 写入宿主地图库并通知编辑器清脏；
+   *   3. 收到 metro-editor:error 或 10 秒超时返回 false，避免永远挂起。
+   * @param {boolean} force 主动点「保存」时为 true，即使尚未收到过数据也强制请求并落盘
+   * @return {Promise<boolean>} true 表示保存成功、可安全离开编辑器
+   */
+  const saveEditor = (force = false): Promise<boolean> => new Promise((resolve) => {
+    // 被动离开且从未收到过编辑器数据时无需保存，直接放行。
+    if (!force && latestRaw == null) { resolve(true); return; }
     let settled = false;
-    let saved = false;
-    let gotRaw = false;
     /**
-     * 结束本次保存等待：清理超时器与临时监听，成功时把 latestRaw 写入宿主并解除编辑器脏状态。
-     * @param {boolean} ok 保存是否成功
+     * 结束本次保存等待：清理超时器与临时监听，拿到 raw 时写入宿主地图库。
+     * @param {boolean} ok 是否收到有效数据
      */
     const finish = async (ok: boolean) => {
       if (settled) return;
       settled = true;
       window.clearTimeout(timer);
       window.removeEventListener('message', onMsg);
-      // 保存成功时把最新 JSON 记为「<城市>_编辑.json」写入宿主地图库，并通知编辑器清脏。
-      // 注意：同步失败仅 toast，不改变本次返回值 ok。
-      if (ok && latestRaw != null) {
-        try {
-          const base = (latestName || ctx.state.mapName || '编辑地图').replace(/\.json$/i, '');
-          await ctx.loadData(base + '_编辑.json', latestRaw);
-          post({ type: 'metro-editor:markSaved' });
-        } catch (e) {
-          ctx.toast('同步到浏览失败：' + (e as Error).message);
-        }
-      }
-      resolve(ok);
+      if (!ok || latestRaw == null) { resolve(false); return; }
+      resolve(await persistRaw(latestRaw, latestName));
     };
-    // 超时兜底：10 秒内未拿到完整的 raw + dirty=false 时按实际收集情况结束，避免永远挂起。
-    const timer = window.setTimeout(() => { void finish(saved && gotRaw); }, 10000);
-    /** 保存期间的临时监听：只关心 raw / dirty / error 三类回包。 */
+    // 超时兜底：10 秒内未收到最新 JSON 时结束，避免永远挂起。
+    const timer = window.setTimeout(() => { void finish(false); }, 10000);
+    /** 保存期间的临时监听：只关心 raw / error 两类回包。 */
     const onMsg = (event: MessageEvent) => {
       const m = (event.data || {}) as EditorMessage;
       if (m.type === 'metro-editor:raw') {
         latestRaw = m.raw;
         latestName = m.name || '';
-        gotRaw = true;
-      } else if (m.type === 'metro-editor:dirty') {
-        // 编辑器回传 dirty=false 表示其内部已完成落盘。
-        saved = m.dirty === false;
+        void finish(true);
       } else if (m.type === 'metro-editor:error') {
         void finish(false);
-        return;
       }
-      // 数据与“已保存”都到位后立即收尾。
-      if (saved && gotRaw) void finish(true);
     };
     window.addEventListener('message', onMsg);
-    // 先请求最新 JSON，再让编辑器执行保存。
     cmd('requestRaw');
-    cmd('save');
   });
 
   // ---------- 常驻消息监听：处理编辑器主动推送 ----------
@@ -174,12 +184,15 @@ function render(content: HTMLElement, ctx: PageContext): void {
       // 仅缓存，供「应用回浏览」和 saveEditor 使用。
       latestRaw = msg.raw;
       latestName = msg.name || '';
+    } else if (msg.type === 'metro-editor:save') {
+      // 编辑器内点击「保存」：直接把最新 JSON 写入宿主地图库并清脏。
+      if (msg.raw != null) void persistRaw(msg.raw, msg.name || '');
     } else if (msg.type === 'metro-editor:dirty') {
       // 脏状态同步给 App：离开/退出时据此决定是否弹保存确认。
       dirty = !!msg.dirty;
       ctx.setEditorState(dirty, saveEditor);
     } else if (msg.type === 'metro-editor:error') {
-      ctx.toast('编辑器：' + (msg.message || '操作失败'));
+      ctx.toast(msg.message || '操作失败');
     } else if (msg.type === 'metro-editor:loaded') {
       ctx.toast('已载入当前地图到编辑器');
     } else if (msg.type === 'metro-editor:confirm' && typeof msg.id === 'number') {
@@ -202,9 +215,9 @@ function render(content: HTMLElement, ctx: PageContext): void {
       if (!ctx.state.raw) { ctx.toast('当前没有可载入的地图'); return; }
       post({ type: 'metro-editor:load', raw: ctx.state.raw, name: ctx.state.mapName });
     }, 'secondary'),
-    // 以下三个命令由编辑器内同名按钮（#btn-import / #btn-save / #btn-export）响应。
+    // 导入 / 导出由编辑器内同名按钮（#btn-import / #btn-export）响应；保存直接写入宿主地图库。
     UI.button('导入', () => cmd('import'), 'secondary'),
-    UI.button('保存', () => cmd('save'), 'secondary'),
+    UI.button('保存', () => { void saveEditor(true); }, 'secondary'),
     UI.button('导出', () => cmd('export'), 'secondary'),
     // 撤销/重做由 embedBridge 直接调用编辑器 store 的 undo/redo。
     UI.button('撤销', () => cmd('undo'), 'secondary'),
@@ -220,10 +233,10 @@ function render(content: HTMLElement, ctx: PageContext): void {
         await ctx.loadData(name, latestRaw);
         // 写入成功后通知编辑器清除脏标记，避免此后离开仍提示未保存。
         post({ type: 'metro-editor:markSaved' });
-        ctx.toast('已保存为「' + name + '」并切换到浏览');
+        ctx.toast('已保存为 ' + name + ' 并切换到浏览');
         ctx.go('map');
       } catch (e) {
-        ctx.toast('应用失败：' + (e as Error).message);
+        ctx.toast('应用失败，' + (e as Error).message);
       }
     }, 'secondary'),
   ]);

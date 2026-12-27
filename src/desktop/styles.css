@@ -225,17 +225,9 @@ body.editor-mode #topbarRight .btn:hover {
 }
 [hidden] { display: none !important; }
 
-/* ---------- 线路地图页：iframe 占满 + 左上工具栏 + 右上复位按钮 ---------- */
+/* ---------- 线路地图页：iframe 占满 + 右上复位按钮 ---------- */
 .map-page { position: relative; width: 100%; height: 100%; }
-.map-toolbar {
-  position: absolute; z-index: 12; top: 16px; left: 16px;
-  display: flex; align-items: center; gap: 10px;
-  background: rgba(255, 255, 255, 0.94); border-radius: 12px;
-  padding: 8px 12px; box-shadow: 0 2px 12px #00000018;
-}
-.map-toolbar select { width: 170px; padding: 7px 10px; }
-.map-tip { color: var(--muted); white-space: nowrap; }
-/* 复位视图按钮与地图工具栏同一行，不占用顶部标题区域 */
+/* 复位视图按钮悬浮在地图右上角，不占用顶部标题区域 */
 .btn.map-reset-btn {
   position: absolute; z-index: 12; top: 16px; right: 16px;
   background: rgba(255, 255, 255, 0.94);
@@ -251,9 +243,6 @@ body.editor-mode #topbarRight .btn:hover {
 .list-item.active { background: var(--blue-soft); }
 .station-chain a { color: var(--blue-dark); text-decoration: none; }
 .station-chain a:hover { text-decoration: underline; }
-/* 旧版地图信息面板（桌面壳改为在页面内展示站点信息，保留规则避免残留引用出错）。 */
-#info-panel { display: none; }
-
 /* 运营公司条目：每家公司一块，标题为名称（必要时附简称）。 */
 .op-block { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .op-block:last-child { border-bottom: none; }

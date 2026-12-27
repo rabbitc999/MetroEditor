@@ -83,7 +83,7 @@ function render(content: HTMLElement, ctx: PageContext) {
             class: 'small muted', style: { marginTop: '4px' },
             // 与 MetroAndroid 同步：连续计价不切断票价，分段计价按两段独立计费
             text: (seg.mode === 'bus'
-              ? '公交接驳：' + ((seg.lines || []).join(' / ') || '出站公交')
+              ? '经公交接驳 ' + ((seg.lines || []).join(' / ') || '出站公交')
               : '出站步行换乘') + '（' + (seg.fareMode === 'continuous' ? '连续计费' : '独立计费') + '）' +
               (seg.note ? ' · ' + seg.note : '')
           })
@@ -107,7 +107,7 @@ function render(content: HTMLElement, ctx: PageContext) {
       const walkText = detail.outStation ? '出站换乘' : '站内步行';
       node.appendChild(UI.el('div', {
         class: 'small', style: { color: '#C96A1E', marginTop: '8px' },
-        text: '换乘：' + station + '，' + seg.lineName + ' → ' + toName +
+        text: '在 ' + station + ' 换乘，从 ' + seg.lineName + ' 至 ' + toName +
           '（' + (detail.name || detail.type) + ' · ' + walkText + '约 ' +
           Math.round(detail.seconds / 60) + ' 分钟）'
       }));

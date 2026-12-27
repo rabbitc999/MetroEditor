@@ -18,12 +18,14 @@
  * 与其他模块的关系：
  *   - 地图相关能力（定位、建站、画线完成、搜索标记、简图预览）来自 map.ts / schematicView.ts；
  *   - 数据装载 / 导出走 api.ts（后端保存、导出）或 shared/metro.ts（前端本地导入 JSON）；
+ *   - 嵌入宿主时保存走 embedBridge.saveToHost()，由宿主写入其地图库；
  *   - 所有动态文本拼进 HTML 前必须经过 esc() 转义。
  */
 
 import type { LeafletMouseEvent } from 'leaflet';
 
 import { api } from './api';
+import { saveToHost } from './embedBridge';
 import { map, finishPendingLine, fitProject, flyTo, flyToStation, setTileStyle, showSearchResults, useSearchResult } from './map';
 import {
   commitUndo,
@@ -33,6 +35,7 @@ import {
   removeLine,
   removeStation,
   renameStation as renameStationInStore,
+  refreshLineGeometries,
   setCurve,
   setFutureMode,
   setPendingLine,
@@ -125,7 +128,7 @@ export function buildSkeleton(): void {
         <div class="seg-ctl grow">
           <button class="tool" data-tool="select" title="选择 / 拖动站点，点击线路选中">选择</button>
           <button class="tool" data-tool="station" title="点击地图空白处建站（自动识别名称）">建站</button>
-          <button class="tool" data-tool="line" title="依次点击站点 / 空白建站，Shift+点击加转弯点，回车完成">画线</button>
+          <button class="tool" data-tool="line" title="依次点击站点 / 空白建站，Shift+点击加控制点，回车完成">画线</button>
         </div>
         <button class="btn primary sm block" id="btn-finish-line" style="margin-top:8px" disabled>完成当前线路（Enter）</button>
         <div class="inline-editor hidden" id="pending-line-form">
@@ -142,7 +145,7 @@ export function buildSkeleton(): void {
         <div class="sec-label">线形</div>
         <div class="seg-ctl grow">
           <button class="tool" data-curve="straight" title="折线直连">直线</button>
-          <button class="tool" data-curve="smooth" title="B 样条平滑，转弯点作控制柄">平滑</button>
+          <button class="tool" data-curve="smooth" title="整线插值平滑，站点与转弯点均为控制点">平滑</button>
           <button class="tool" data-curve="arc" title="直线 + 圆弧，转弯点圆弧倒角">圆弧</button>
         </div>
 
@@ -251,20 +254,20 @@ function renderToolbar(): void {
   const pl = getState().pendingLine;
   if (pl) {
     if (pl.extendLineId) {
-      hint.textContent = `延长线路：${pl.station_ids.length} 站，继续点击站点，Shift+点击加转弯点，回车完成`;
+      hint.textContent = `延长线路 ${pl.station_ids.length} 站，继续点击站点，Shift+点击加控制点，回车完成`;
     } else if (pl.branchFrom) {
-      hint.textContent = `创建支线：${pl.station_ids.length} 站，继续点击站点，Shift+点击加转弯点，回车完成`;
+      hint.textContent = `创建支线 ${pl.station_ids.length} 站，继续点击站点，Shift+点击加控制点，回车完成`;
     } else {
-      hint.textContent = `绘制中：${pl.station_ids.length} 站，Shift+点击加转弯点，回车或点「完成」结束`;
+      hint.textContent = `绘制中，已选 ${pl.station_ids.length} 站，Shift+点击加控制点，回车或点击完成结束`;
     }
   } else if (tool === 'select') {
     hint.textContent = getState().selection?.type === 'line'
-      ? '点击线路曲线加关键点；拖动关键点调半径；选中关键点后 Delete 删除；Ctrl+Z/Y 撤销重做'
-      : '拖动站点移动；点击线路选中；Delete 删除选中；Ctrl+Z/Y 撤销重做';
+      ? '点击线路曲线加控制点；方形为站点、圆形为转弯点、小圆点为自动插值点；拖动控制点调整曲线；Ctrl+Z/Y 撤销重做'
+      : '拖动站点移动；点击线路选中后显示控制点与插值点；Delete 删除选中；Ctrl+Z/Y 撤销重做';
   } else if (tool === 'station') {
     hint.textContent = '点击地图空白处新建站点（名称自动识别，可稍后编辑）';
   } else {
-    hint.textContent = '点击站点/空白建站；点终点站延长线路；点选中线路中间站建支线；Shift+点击加转弯点；回车完成';
+    hint.textContent = '点击站点/空白建站；点终点站延长线路；点选中线路中间站建支线；Shift+点击加控制点；回车完成';
   }
   const btn = document.getElementById('btn-finish-line') as HTMLButtonElement;
   btn.disabled = !pl;
@@ -589,12 +592,12 @@ function renderStationInfo(detail: HTMLElement, name: string): void {
         <option value="partial" ${tac === 'partial' ? 'selected' : ''}>部分</option>
         <option value="unavailable" ${tac === 'unavailable' ? 'selected' : ''}>无</option>
       </select></b></div>
-      <div class="kv kv-top"><span>电梯</span><b><textarea id="st-elev" rows="2" placeholder="每行一条：scope: where">${esc(elev)}</textarea></b></div>
-      <div class="kv kv-top"><span>厕所</span><b><textarea id="st-toilets" rows="2" placeholder="每行一条：kind: where">${esc(toiletsText)}</textarea></b></div>
-      <div class="kv kv-top"><span>母婴室</span><b><textarea id="st-nursing" rows="2" placeholder="每行一条：where">${esc(nursingText)}</textarea></b></div>
-      <div class="kv kv-top"><span>坡道</span><b><textarea id="st-ramps" rows="2" placeholder="每行一条：where">${esc(rampsText)}</textarea></b></div>
-      <div class="kv kv-top"><span>求助点</span><b><textarea id="st-help" rows="2" placeholder="每行一条：where">${esc(helpText)}</textarea></b></div>
-      <div class="kv kv-top"><span>其他设施</span><b><textarea id="st-extras" rows="2" placeholder="每行一条：name: where">${esc(extrasText)}</textarea></b></div>
+      <div class="kv kv-top"><span>电梯</span><b><textarea id="st-elev" rows="2" placeholder="每行一条，格式 scope: where">${esc(elev)}</textarea></b></div>
+      <div class="kv kv-top"><span>厕所</span><b><textarea id="st-toilets" rows="2" placeholder="每行一条，格式 kind: where">${esc(toiletsText)}</textarea></b></div>
+      <div class="kv kv-top"><span>母婴室</span><b><textarea id="st-nursing" rows="2" placeholder="每行一条，格式 where">${esc(nursingText)}</textarea></b></div>
+      <div class="kv kv-top"><span>坡道</span><b><textarea id="st-ramps" rows="2" placeholder="每行一条，格式 where">${esc(rampsText)}</textarea></b></div>
+      <div class="kv kv-top"><span>求助点</span><b><textarea id="st-help" rows="2" placeholder="每行一条，格式 where">${esc(helpText)}</textarea></b></div>
+      <div class="kv kv-top"><span>其他设施</span><b><textarea id="st-extras" rows="2" placeholder="每行一条，格式 name: where">${esc(extrasText)}</textarea></b></div>
       <div class="kv"><span>来源</span><b><input id="st-src" type="text" value="${esc(acc.source ?? '')}"></b></div>
       <div class="kv"><span>更新日期</span><b><input id="st-updated" type="text" value="${esc(acc.updated ?? '')}"></b></div>
     </div>
@@ -740,7 +743,7 @@ function renderStationInfo(detail: HTMLElement, name: string): void {
     }
     renameStationInStore(s.name, newName);
     setSelection({ type: 'station', name: newName });
-    showToast(`已重命名为「${newName}」`);
+    showToast(`已重命名为 ${newName}`);
   };
   document.getElementById('btn-rename-station')!.onclick = openStEditor;
   stInput.addEventListener('change', submitSt);
@@ -756,7 +759,7 @@ function renderStationInfo(detail: HTMLElement, name: string): void {
   });
   // 删除站点：必须先经原生确认框同意（Windows 弹框），确认后删除并清空选区
   document.getElementById('btn-del-station')!.onclick = async () => {
-    if (await confirmNative(`删除站点「${s.name}」？`, '删除站点')) {
+    if (await confirmNative(`删除站点 ${s.name}？`, '删除站点')) {
       removeStation(s.name);
       setSelection(null);
     }
@@ -975,7 +978,11 @@ function renderLineInfo(detail: HTMLElement, lineId: string): void {
       const k = (el as HTMLElement).dataset.k as 'curve' | 'type';
       const v = (el as HTMLSelectElement).value;
       const segs2 = (l.segments ?? []).map((sg, j) => (j === i ? { ...sg, [k]: v } : sg));
-      upsertLine({ ...l, segments: segs2 });
+      // 切换线形时同步整线插值标记：全线平滑则启用，其余线形退回逐段曲线
+      const wholeInterp = k === 'curve'
+        ? (segs2.every((sg) => (sg.curve ?? 'smooth') === 'smooth') ? true : undefined)
+        : l.whole_interp;
+      upsertLine({ ...l, segments: segs2, whole_interp: wholeInterp });
     });
   });
   // 快车停靠站：勾选 / 取消勾选即增删 express_stops
@@ -1050,7 +1057,7 @@ function renderLineInfo(detail: HTMLElement, lineId: string): void {
     lnError.classList.add('hidden');
     if (name !== cur.name) {
       upsertLine({ ...cur, name });
-      showToast(`已更新线路名「${name}」`);
+      showToast(`已更新线路名 ${name}`);
     }
   };
   /** 提交线路颜色：非 #RRGGBB 报错并还原；与现值不同才写回并 Toast。 */
@@ -1095,13 +1102,13 @@ function renderLineInfo(detail: HTMLElement, lineId: string): void {
   // 创建支线：切到画线工具并给出操作提示，之后第一步点击该线中间站即进入支线草稿（见 map.handleLineClick）
   document.getElementById('btn-branch-line')!.onclick = () => {
     setTool('line');
-    showToast(`点击「${l.name}」的中间站，从该站分叉画支线（Enter 完成）`);
+    showToast(`点击 ${l.name} 的中间站，从该站分叉画支线（Enter 完成）`);
   };
   document.getElementById('btn-merge-line')!.onclick = () => mergeModal(l.id);
   document.getElementById('btn-split-line')!.onclick = () => splitModal(l.id);
   // 删除线路：原生确认框同意后才删除并清空选区
   document.getElementById('btn-del-line')!.onclick = async () => {
-    if (await confirmNative(`删除线路「${l.name}」？`, '删除线路')) {
+    if (await confirmNative(`删除线路 ${l.name}？`, '删除线路')) {
       removeLine(l.id);
       setSelection(null);
     }
@@ -1142,7 +1149,7 @@ function renderStatus(): void {
   const p = getState().project;
   const left = document.getElementById('status-left')!;
   const right = document.getElementById('status-right')!;
-  left.textContent = `项目：${p.key_city || '未命名'}${getState().dirty ? ' · 未保存' : ''}`;
+  left.textContent = `项目 ${p.key_city || '未命名'}${getState().dirty ? ' · 未保存' : ''}`;
   right.textContent = `${p.stations.length} 站 · ${p.lines.length} 线${getState().futureMode ? ' · 未来模式' : ''}`;
 }
 
@@ -1203,7 +1210,7 @@ function wireSearch(): void {
       showSearchResults(res.hits);
       renderSearchResults();
     } catch (e) {
-      showToast('搜索失败：' + (e as Error).message);
+      showToast('搜索失败，' + (e as Error).message);
     }
   };
   document.getElementById('search-btn')!.addEventListener('click', doSearch);
@@ -1259,7 +1266,8 @@ function renderSearchResults(): void {
  * 绑定顶栏动作按钮（buildSkeleton 生成后只绑一次）：
  *   - 未来模式切换、票价体系编辑、路线导航测试、线网简图预览；
  *   - 新建（空项目，焦点落到左侧城市输入框）、打开（展开内联已保存项目列表）、导入（系统文件选择框）；
- *   - 保存：把项目整体 POST 到后端并回填 id、清空历史；导出：后端转换为 MetroAndroid JSON 后下载。
+ *   - 保存：独立打开时把项目整体 POST 到后端并回填 id、清空历史；嵌入桌面版时交由宿主写入地图库；
+ *     导出：后端转换为 MetroAndroid JSON 后下载。
  * 约定：保存 / 导出前要求已填城市名（否则聚焦左侧输入框并 Toast 提示）；所有反馈用 Toast，不弹确认框。
  */
 function wireTopbar(): void {
@@ -1282,7 +1290,7 @@ function wireTopbar(): void {
     setProject(p);
     const cityInput = document.getElementById('proj-city') as HTMLInputElement | null;
     cityInput?.focus();
-    showToast('已新建项目，在左侧「项目」填写城市名称即可自动同步');
+    showToast('已新建项目，在左侧项目填写城市名称即可自动同步');
   });
 
   document.getElementById('btn-open')!.addEventListener('click', () => openProjectModal());
@@ -1290,15 +1298,21 @@ function wireTopbar(): void {
   document.getElementById('btn-import')!.addEventListener('click', () => triggerImportFile());
 
   document.getElementById('btn-save')!.addEventListener('click', async () => {
+    // 嵌入桌面版时由宿主写入其地图库（与「应用回浏览」一致），不写编辑器独立的 projects 目录
+    if (window.parent !== window) {
+      saveToHost();
+      return;
+    }
     const p = getState().project;
     if (!p.key_city) {
       (document.getElementById('proj-city') as HTMLInputElement | null)?.focus();
-      showToast('请先在左侧「项目」填写城市名称（会自动同步）');
+      showToast('请先在左侧项目填写城市名称（会自动同步）');
       return;
     }
     showToast('保存中…');
     try {
-      // 深拷贝一份提交，避免后端序列化期间本地继续编辑互相影响
+      // 保存时按最新插值曲线更新轨道 polyline，再深拷贝提交，避免后端序列化期间本地继续编辑互相影响
+      refreshLineGeometries(p);
       const res = await api.saveProject(JSON.parse(JSON.stringify(p)));
       p.id = res.id;
       // 保存成功：回填 id 并整体 setProject（清脏标记、重置撤销/重做栈），再刷新已保存项目列表
@@ -1306,7 +1320,7 @@ function wireTopbar(): void {
       refreshProjects();
       showToast('已保存');
     } catch (e) {
-      showToast('保存失败：' + (e as Error).message);
+      showToast('保存失败，' + (e as Error).message);
     }
   });
 
@@ -1314,16 +1328,17 @@ function wireTopbar(): void {
     const p = getState().project;
     if (!p.key_city) {
       (document.getElementById('proj-city') as HTMLInputElement | null)?.focus();
-      showToast('请先在左侧「项目」填写城市名称（会自动同步）');
+      showToast('请先在左侧项目填写城市名称（会自动同步）');
       return;
     }
     try {
-      // 后端把项目转成 MetroAndroid 结构后，由前端直接下载为「<城市>地铁.json」
+      // 导出前同样按插值曲线刷新轨道 polyline，再交给后端转成 MetroAndroid 结构下载
+      refreshLineGeometries(p);
       const exported = await api.export(JSON.parse(JSON.stringify(p)));
       downloadJson(exported, `${p.key_city}地铁.json`);
       showToast('已导出 JSON');
     } catch (e) {
-      showToast('导出失败：' + (e as Error).message);
+      showToast('导出失败，' + (e as Error).message);
     }
   });
 }
@@ -1379,17 +1394,17 @@ function renderProjectList(): void {
         fitProject();
         showToast('已打开项目');
       } catch (err) {
-        showToast('打开失败：' + (err as Error).message);
+        showToast('打开失败，' + (err as Error).message);
       }
     });
     item.querySelector('[data-act="del"]')!.addEventListener('click', async () => {
-      if (!(await confirmNative(`删除项目「${projects.find((x) => x.id === id)?.name ?? id}」？`, '删除项目'))) return;
+      if (!(await confirmNative(`删除项目 ${projects.find((x) => x.id === id)?.name ?? id}？`, '删除项目'))) return;
       try {
         await api.deleteProject(id);
         await refreshProjects();
         renderProjectList();
       } catch (err) {
-        showToast('删除失败：' + (err as Error).message);
+        showToast('删除失败，' + (err as Error).message);
       }
     });
   });
@@ -1425,7 +1440,7 @@ function doImportFile(file: File): void {
       fitProject();
       showToast(`已导入 ${project.stations.length} 站 / ${project.lines.length} 线`);
     } catch (err) {
-      showToast('导入失败：' + (err as Error).message);
+      showToast('导入失败，' + (err as Error).message);
     }
   };
   reader.onerror = () => showToast('读取文件失败');
@@ -1545,7 +1560,7 @@ function splitModal(lineId: string): void {
     upsertLine(second);
     closeModal();
     setSelection({ type: 'line', name: first.id });
-    showToast(`已在「${st}」拆开为 ${first.name} 与 ${second.name}`);
+    showToast(`已在 ${st} 拆开为 ${first.name} 与 ${second.name}`);
   };
 }
 
@@ -2082,8 +2097,8 @@ function renderNavResult(): string {
   if (!navFrom || !navTo) return '<div class="muted small">请输入起点与终点站名</div>';
   if (navFrom === navTo) return '<div class="muted small">起点与终点相同</div>';
   const names = new Set(p.stations.map((s) => s.name));
-  if (!names.has(navFrom)) return `<div class="muted small">未找到站点「${esc(navFrom)}」</div>`;
-  if (!names.has(navTo)) return `<div class="muted small">未找到站点「${esc(navTo)}」</div>`;
+  if (!names.has(navFrom)) return `<div class="muted small">未找到站点 ${esc(navFrom)}</div>`;
+  if (!names.has(navTo)) return `<div class="muted small">未找到站点 ${esc(navTo)}</div>`;
   const route = planRoute(p, navFrom, navTo, { weight: navWeight, future, virtualMode: navVirtualMode });
   if (!route) return '<div class="muted small">未找到可行路线（站点可能未接入线路或不可达）</div>';
   return renderRouteHtml(route);
@@ -2121,7 +2136,7 @@ function renderRouteHtml(route: PlanRoute): string {
         </div>
         ${
           next && !seg.isVirtual && !next.isVirtual
-            ? `<div class="small" style="color:#c98200;margin:0 0 8px 2px">换乘：${esc(seg.to)}，${esc(seg.lineName)} → ${esc(next.lineName)}</div>`
+            ? `<div class="small" style="color:#c98200;margin:0 0 8px 2px">在 ${esc(seg.to)} 换乘，${esc(seg.lineName)} → ${esc(next.lineName)}</div>`
             : ''
         }`;
     })
@@ -2187,7 +2202,7 @@ function closeModal(): void {
 function wireStatusBar(): void {
   map.on('mousemove', (e: LeafletMouseEvent) => {
     const coord = document.getElementById('status-coord')!;
-    coord.textContent = `经纬度：${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
+    coord.textContent = `经纬度 ${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)}`;
   });
 }
 

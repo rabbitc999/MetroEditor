@@ -29,7 +29,7 @@ async function render(content: HTMLElement, ctx: PageContext) {
       UI.button('导入 JSON', async () => {
         const name = await window.desktop.importMap();
         if (!name) return;
-        ctx.toast('已导入：' + name);
+        ctx.toast('已导入 ' + name);
         ctx.render();
       }),
       UI.button('刷新列表', () => ctx.render(), 'secondary')
@@ -59,7 +59,7 @@ async function render(content: HTMLElement, ctx: PageContext) {
       m.origin === 'user'
         ? UI.button('删除', async () => {
           const ok = await window.desktop.deleteMap(m.name);
-          ctx.toast(ok ? '已删除：' + m.name : '删除失败');
+          ctx.toast(ok ? '已删除 ' + m.name : '删除失败');
           if (ctx.state.mapName === m.name) {
             await ctx.loadData();
           }

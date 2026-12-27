@@ -335,14 +335,17 @@ function networkLength(data: any, city?: any) {
 // ---------- 站点线路归属 ----------
 
 /**
- * 查询某站所属的线路 ID 列表。
+ * 查询某站所属的线路 ID 列表（按线路去重，保持首次出现顺序）。
+ * 同一条线路在 station.lines 中可能因多个方向或交路重复出现，
+ * 页面展示线路归属时需去重，避免出现「8号线、8号线」这类重复项。
  * @param {object} data MetroData 派生数据
  * @param {string} stationName 站名
- * @return {string[]} 线路 ID 数组；站点不存在时为空
+ * @return {string[]} 去重后的线路 ID 数组；站点不存在时为空
  */
 function stationLines(data: any, stationName: any) {
   const st = data.stationByName.get(stationName);
-  return asArray(st && st.lines).map((l: any) => l.id).filter(Boolean);
+  const ids = asArray(st && st.lines).map((l: any) => l.id).filter(Boolean);
+  return Array.from(new Set(ids));
 }
 
 /**

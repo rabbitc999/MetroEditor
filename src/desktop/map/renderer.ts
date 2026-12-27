@@ -15,8 +15,8 @@
  *      waypoints 形状点；虚线区间；高架/地面胶囊、独立计费色芯、借道贯通叠加层）、站点圆、
  *      换乘站白底形状（2 点短线 / ≥3 点凸包）、平台坐标命中圈、站名避让（declutterLabels）。
  *   4. 交互与展示：缩放/平移（透明度与线宽合并到 rAF 的 applyStylesSmoothly）、hover 浮窗
- *      （#tooltip）、点击 / 长按站点弹信息面板（#info-panel，showStationInfo）并回调外部、
- *      路线模式（renderRouteTrack：贴合轨道 + 半透明遮罩）、线路高亮模式、取景（zoomToPoints）。
+ *      （#tooltip）、点击 / 长按站点回调外部、路线模式（renderRouteTrack：贴合轨道 + 半透明遮罩）、
+ *      线路高亮模式、取景（zoomToPoints）。
  *
  * 【对外协议】
  *   本文件不直接监听 postMessage —— 消息桥是 src/desktop/map/bridge.ts：
@@ -49,7 +49,7 @@
  *   七、交互与样式刷新（shouldRespondToEvent / updateStyles / applyStylesSmoothly / 高亮 / 取景）
  *   八、路线绘制（renderRouteTrack / drawTempLine / styleRouteLayer / clearTempMode）
  *   九、Android / 消息桥注入接口与视图回放（loadDataFromAndroid 等）
- *   十、信息面板 showStationInfo、窗口自适应（resize）、全局导出（window.*FromAndroid）
+ *   十、窗口自适应（resize）、全局导出（window.*FromAndroid）
  */
 // ============================================================
 //  历史线网功能已移除：以下占位变量只为兼容地图渲染里残留的
@@ -2309,7 +2309,7 @@ function drawMap(data) {
     }
 
     // 站点圆：非换乘站用「第一条可见方向」的线路色填充；换乘站填充透明，由上方白底换乘形状透出线路色。
-    // 事件：mouseover/mouseout 控制 #tooltip；click 弹信息面板（并通知桌面壳 __desktopPostStation），
+    // 事件：mouseover/mouseout 控制 #tooltip；click 通知桌面壳 __desktopPostStation，
     // 未开通站（isFutureOnly）与不响应当前模式的站不触发；触屏长按见下方 touchstart。
     stationCircles = stationGroup.selectAll(".station")
         .data(stationData)
@@ -2341,7 +2341,6 @@ function drawMap(data) {
             if (d.isFutureOnly) return;
             if (!shouldRespondToEvent(d)) return;
             if (historyMode) { historyFocusStation(d.name); return; }
-            showStationInfo(d.name, d.dirKeys);
             if (window.__desktopPostStation) window.__desktopPostStation(d.name);
         });
 
@@ -2373,7 +2372,7 @@ function drawMap(data) {
     }
 
     // 长按（触屏）
-    // 触摸按下 500ms 触发：历史模式只聚焦站点；正常模式弹信息面板并回调 Android.onStationLongClick
+    // 触摸按下 500ms 触发：历史模式只聚焦站点；正常模式回调 Android.onStationLongClick
     // （桌面壳里由 bridge.ts 转成 postMessage metro:station，父页面据此把该站设为路线起/终点）。
     // touchmove / touchend 会取消计时，避免拖动地图时误触发。
     let longPressTimer = null;
@@ -2384,11 +2383,10 @@ function drawMap(data) {
             return;
         }
         longPressTimer = setTimeout(() => {
-            // 历史模式不进规划：长按只弹站点信息，不再回调 Android 的「设为起点/终点」
+            // 历史模式不进规划：长按只聚焦站点，不再回调 Android 的「设为起点/终点」
             if (historyMode) {
                 historyFocusStation(d.name);
             } else {
-                showStationInfo(d.name, d.dirKeys);
                 if (window.Android && window.Android.onStationLongClick) {
                     window.Android.onStationLongClick(d.name);
                 }
@@ -3388,55 +3386,11 @@ function showErrorFromAndroid(msg) {
         node.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:9999;background:rgba(23,38,61,.9);color:#fff;padding:9px 16px;border-radius:10px;font:13px/1.4 system-ui,sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.2);pointer-events:none;';
         document.body.appendChild(node);
     }
-    node.textContent = '错误: ' + msg;
+    node.textContent = '错误 ' + msg;
     node.style.display = '';
     if (errorToastTimer) clearTimeout(errorToastTimer);
     errorToastTimer = setTimeout(() => { node.style.display = 'none'; }, 3000);
 }
-
-// ============================================================
-//  信息面板（站点详情）
-// ============================================================
-/**
- * 在信息面板展示站点信息：途经线路按名称排序生成彩色标签卡片。
- * @param {string} name 站名
- * @param {string[]} dirKeys 该站关联的方向 key 数组
- */
-function showStationInfo(name, dirKeys) {
-    const panel = d3.select("#info-panel");
-    const content = d3.select("#info-content");
-
-    const lineMap = new Map();
-    dirKeys.forEach(k => {
-        const dir = rawDirections.find(d => d.key === k);
-        if (dir) {
-            if (!lineMap.has(dir.displayName)) {
-                lineMap.set(dir.displayName, dir.color);
-            }
-        }
-    });
-
-    const sortedEntries = Array.from(lineMap.entries()).sort((a, b) => compareLineName(a[0], b[0]));
-
-    let cardsHtml = '';
-    sortedEntries.forEach(([displayName, color]) => {
-        const textColor = getContrastTextColor(color);
-        cardsHtml += `<span class="line-tag" style="background-color:${color}; color:${textColor};">${displayName}</span>`;
-    });
-
-    const count = sortedEntries.length;
-    content.html(`
-        <div><strong>${name}</strong></div>
-        <div style="color:#666;font-size:12px;">途经线路 ${count} 条</div>
-        <div class="line-tag-container">${cardsHtml}</div>
-    `);
-    panel.style("display", "block");
-}
-
-// ---------- 信息面板右上角关闭按钮：隐藏 #info-panel ----------
-d3.select("#info-close").on("click", function() {
-    d3.select("#info-panel").style("display", "none");
-});
 
 // ============================================================
 //  窗口自适应
