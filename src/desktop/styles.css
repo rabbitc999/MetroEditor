@@ -187,7 +187,8 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; }
 .editor-page { position: relative; width: 100%; height: 100%; }
 .editor-frame { width: 100%; height: 100%; border: none; display: block; }
 /* ---------- 线路编辑页：body.editor-mode 下顶栏悬浮在地图上 ---------- */
-/* 线路编辑页：顶栏悬浮在地图顶部，按钮与编辑器搜索框同一 y 轴 */
+/* 线路编辑页：顶栏悬浮在地图顶部，按钮与编辑器搜索框同一 y 轴；
+   配色沿用主界面 .btn.secondary 的浅蓝底深蓝字，与编辑器内统一后的蓝白面板一致 */
 body.editor-mode #topbar {
   position: absolute; top: 0; left: 0; right: 0; z-index: 20;
   background: transparent; border-bottom: none; pointer-events: none;
@@ -197,31 +198,31 @@ body.editor-mode #topbar #pageTitle { display: none; }
 body.editor-mode #topbar #menuBtn {
   display: inline-flex; align-items: center; justify-content: center;
   pointer-events: auto; width: 42px; height: 42px;
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid rgba(27, 54, 92, 0.12);
-  color: #2f6fa8;
+  background: var(--card);
+  border: 1px solid var(--line);
+  color: var(--blue-dark);
   border-radius: 10px;
-  box-shadow: 0 1px 4px rgba(27, 54, 92, 0.12);
+  box-shadow: 0 2px 12px #00000014;
 }
 body.editor-mode #topbar #menuBtn svg { width: 20px; height: 20px; display: block; }
-body.editor-mode #topbar #menuBtn:hover { background: #ffffff; color: #1b4f80; }
+body.editor-mode #topbar #menuBtn:hover { background: var(--blue-soft); color: var(--blue-dark); }
 body.editor-mode #sidebar { display: none; }
 body.editor-mode.editor-sidebar-open #sidebar { display: flex; }
 /* 编辑页顶栏悬浮在地图上方，取消常规页的顶部间距以保持与编辑器搜索框同一 y 轴 */
 body.editor-mode #topbarRight { pointer-events: auto; padding: 0; }
-/* 与编辑器 HUD 卡片同一套白色毛玻璃底，悬浮在地图上也能清晰可读 */
 body.editor-mode #topbarRight .btn {
-  background: rgba(255, 255, 255, 0.95);
-  border: 1px solid rgba(27, 54, 92, 0.12);
-  color: #2f6fa8;
-  font-weight: 500;
+  background: var(--blue-soft);
+  border: 1px solid var(--blue-soft);
+  color: var(--blue-dark);
+  font-weight: 600;
   font-size: 13px;
   border-radius: 10px;
-  box-shadow: 0 1px 4px rgba(27, 54, 92, 0.12);
+  box-shadow: 0 2px 12px #00000014;
 }
 body.editor-mode #topbarRight .btn:hover {
-  background: #ffffff;
-  color: #1b4f80;
+  background: var(--blue);
+  border-color: var(--blue);
+  color: #fff;
 }
 [hidden] { display: none !important; }
 
