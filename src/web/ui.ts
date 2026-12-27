@@ -36,7 +36,6 @@ import {
   removeStation,
   renameStation as renameStationInStore,
   refreshLineGeometries,
-  setCurve,
   setFutureMode,
   setPendingLine,
   setProject,
@@ -54,7 +53,6 @@ import {
   type AccessibilityItem,
   type CrowdPeriod,
   type CrowdRule,
-  type CurveMode,
   type Fare,
   type FareSegment,
   type FareSystem,
@@ -142,13 +140,6 @@ export function buildSkeleton(): void {
         </div>
         <div class="hint" id="tool-hint"></div>
 
-        <div class="sec-label">线形</div>
-        <div class="seg-ctl grow">
-          <button class="tool" data-curve="straight" title="折线直连">直线</button>
-          <button class="tool" data-curve="smooth" title="整线插值平滑，站点与转弯点均为控制点">平滑</button>
-          <button class="tool" data-curve="arc" title="直线 + 圆弧，转弯点圆弧倒角">圆弧</button>
-        </div>
-
         <div class="sec-label">底图</div>
         <div class="seg-ctl grow">
           <button class="tool" data-tile="osm">标准</button>
@@ -234,7 +225,7 @@ function renderAll(): void {
 
 /**
  * 渲染左侧工具栏状态：
- *   - 高亮当前工具（data-tool）与线形（data-curve）；
+ *   - 高亮当前工具（data-tool）；
  *   - 按状态给出 #tool-hint 操作提示（画线中区分延长 / 支线 / 普通新建）；
  *   - 「完成当前线路」按钮仅在存在画线草稿时可用；
  *   - 高亮当前底图（读取 window.__tileStyle）；
@@ -245,10 +236,6 @@ function renderToolbar(): void {
   const tool = getState().tool;
   document.querySelectorAll('.tool[data-tool]').forEach((el) => {
     el.classList.toggle('active', (el as HTMLElement).dataset.tool === tool);
-  });
-  const curve = getState().curve;
-  document.querySelectorAll('.tool[data-curve]').forEach((el) => {
-    el.classList.toggle('active', (el as HTMLElement).dataset.curve === curve);
   });
   const hint = document.getElementById('tool-hint')!;
   const pl = getState().pendingLine;
@@ -797,20 +784,14 @@ function renderLineInfo(detail: HTMLElement, lineId: string): void {
   if ((l.express_stops ?? []).length) tags.push(`<span class="tag warn">大站快车 ${l.express_stops!.length} 站</span>`);
   if (l.direction_type) tags.push(`<span class="tag est">${esc(l.direction_type)}</span>`);
 
-  // 区间列表（可编辑线形 / 建设方式）
+  // 区间列表（线形固定平滑，建设方式可编辑）
   const segs = l.segments ?? [];
   const segRows = segs
     .map((sg, i) => {
-      const curve = sg.curve ?? 'smooth';
       const type = sg.type ?? 'underground';
       return `<div class="kv">
         <span>${esc(sg.a)} → ${esc(sg.b)}</span>
         <b style="display:flex;gap:4px">
-          <select data-seg="${i}" data-k="curve">
-            <option value="straight" ${curve === 'straight' ? 'selected' : ''}>直线</option>
-            <option value="smooth" ${curve === 'smooth' ? 'selected' : ''}>平滑</option>
-            <option value="arc" ${curve === 'arc' ? 'selected' : ''}>圆弧</option>
-          </select>
           <select data-seg="${i}" data-k="type">
             <option value="underground" ${type === 'underground' ? 'selected' : ''}>地下</option>
             <option value="surface" ${type === 'surface' ? 'selected' : ''}>地面</option>
@@ -971,18 +952,13 @@ function renderLineInfo(detail: HTMLElement, lineId: string): void {
   });
   // 拥挤度：按线路的两个方向编辑时段（crowd_rules）
   document.getElementById('btn-crowd-line')!.onclick = () => crowdModal(l.id);
-  // 区间表：每行的两个下拉分别改该段的线形 curve / 建设方式 type
+  // 区间表：建设方式下拉改对应区间的 type，其余字段（含整线插值标记）保持原样
   detail.querySelectorAll('select[data-seg]').forEach((el) => {
     el.addEventListener('change', () => {
       const i = Number((el as HTMLElement).dataset.seg);
-      const k = (el as HTMLElement).dataset.k as 'curve' | 'type';
       const v = (el as HTMLSelectElement).value;
-      const segs2 = (l.segments ?? []).map((sg, j) => (j === i ? { ...sg, [k]: v } : sg));
-      // 切换线形时同步整线插值标记：全线平滑则启用，其余线形退回逐段曲线
-      const wholeInterp = k === 'curve'
-        ? (segs2.every((sg) => (sg.curve ?? 'smooth') === 'smooth') ? true : undefined)
-        : l.whole_interp;
-      upsertLine({ ...l, segments: segs2, whole_interp: wholeInterp });
+      const segs2 = (l.segments ?? []).map((sg, j) => (j === i ? { ...sg, type: v as SegmentType } : sg));
+      upsertLine({ ...l, segments: segs2 });
     });
   });
   // 快车停靠站：勾选 / 取消勾选即增删 express_stops
@@ -1158,7 +1134,6 @@ function renderStatus(): void {
 /**
  * 绑定左侧工具栏按钮（按钮由 buildSkeleton 生成，只绑定一次）：
  *   - data-tool：切换编辑工具（选择 / 建站 / 画线）；
- *   - data-curve：切换新建区间的线形（直线 / 平滑 / 圆弧）；
  *   - #btn-finish-line：提交当前画线草稿（等价 Enter）；
  *   - data-tile：切换底图（写入 window.__tileStyle 后调用 map.setTileStyle 并刷新按钮高亮）。
  */
@@ -1166,11 +1141,6 @@ function wireToolbar(): void {
   document.querySelectorAll('.tool[data-tool]').forEach((el) => {
     el.addEventListener('click', () => {
       setTool((el as HTMLElement).dataset.tool as Tool);
-    });
-  });
-  document.querySelectorAll('.tool[data-curve]').forEach((el) => {
-    el.addEventListener('click', () => {
-      setCurve((el as HTMLElement).dataset.curve as CurveMode);
     });
   });
   document.getElementById('btn-finish-line')!.addEventListener('click', () => {

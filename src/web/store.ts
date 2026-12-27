@@ -82,7 +82,7 @@ interface StoreState {
   dirty: boolean;
   /** 未来模式：true 显示并编辑未来（规划/在建）线路。 */
   futureMode: boolean;
-  /** 当前绘线线形。 */
+  /** 当前绘线线形：固定为 smooth，保留字段供绘制与历史数据兼容。 */
   curve: CurveMode;
   /** 选中的曲线控制点（站点控制点或段内转弯点），用于高亮 / 拖动 / 删除。 */
   selectedControlPoint: ControlPointRef | null;
@@ -189,12 +189,6 @@ export function setZoom(z: number) {
 /** 切换未来模式（true 显示并编辑规划 / 在建线路，false 显示现状）。 */
 export function setFutureMode(v: boolean) {
   state.futureMode = v;
-  emit();
-}
-
-/** 设置后续新建区间使用的线形（直线 / 平滑 / 圆弧）。 */
-export function setCurve(c: CurveMode) {
-  state.curve = c;
   emit();
 }
 

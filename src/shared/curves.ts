@@ -282,7 +282,7 @@ export function curveLine(ctrl: Pt[], mode: CurveMode, step: number = CURVE_STEP
   return ctrl.map((p) => [p[0], p[1]]);
 }
 
-/** 线形选项列表（供界面下拉框与属性面板使用的中文名称表）。 */
+/** 线形取值与中文名称对照表（供历史数据兼容；编辑界面已移除线形切换，统一平滑）。 */
 export const CURVE_MODES: { id: CurveMode; name: string }[] = [
   { id: 'straight', name: '直线' },
   { id: 'smooth', name: '平滑' },
