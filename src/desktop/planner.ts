@@ -15,9 +15,12 @@
  * - 边分三类：
  *   1) 乘车边（ride）：同一服务相邻两站的普速边，双向登记，记录里程 distance、耗时 seconds、
  *      线路 lineId、服务 serviceId、方向键 dirKey 与该方向该时段的拥挤惩罚 crowdPenalty；
- *   2) 站内换乘边：同站从当前服务切到其它停靠服务（含同线换交路），不移动站名，transfers+1，计入 transferSeconds；
- *   3) 虚拟换乘边（isVirtual）：异名站之间出站换乘（步行/公交），通过 virtualOption 取得某方式耗时，
- *      到达目标站的全部服务，transfers+1、stops+1，作为一段特殊的“WALK / BUS”边记录在 edges 中；
+ *   2) 站内换乘边：同站从当前服务切到其它停靠服务（含同线换交路），不移动站名，transfers+1，
+ *      按 transfers + transfer_types 取耗时与状态（closed / 现在模式 pending 禁行），并附带出站换乘计价方式；
+ *   3) 虚拟换乘边（isVirtual）：异名站之间出站换乘（步行/公交），通过 virtualOption 取得某方式耗时、
+ *      计价方式与接驳说明，到达目标站的全部服务，transfers+1、stops+1，作为一段特殊的“WALK / BUS”边记录在 edges 中；
+ * - 票价口径与 MetroAndroid FareCalculator 一致：仅 split 的出站换乘切断连续计费，
+ *   continuous 不切断，纯步行区间不收起步价。
  * - 搜索状态字段：station（所在站）、lineId（所在线路）、serviceId（所在交路服务）、seconds（累计秒）、distance（累计 km）、
  *   transfers（换乘次数）、fare（预留）、stops（站数）、crowd（累计拥挤惩罚）、
  *   path（经过的站名序列）、edges（经过的边序列，用于回溯分段）、nodes（经过的节点 ID 序列）。
@@ -323,13 +326,20 @@ function search(data: any, start: any, end: any, opts: any) {
       for (const other of graph.linesAt.get(state.station) || []) {
         if (other === state.serviceId) continue;
         const toLine = (graph.services.get(other) || {}).lineId || other;
-        const sec = D.transferSeconds(data, state.station, state.lineId, toLine, state.serviceId, other);
+        const detail = D.transferDetail(data, state.station, state.lineId, toLine, state.serviceId, other);
+        // 关闭或现在模式暂缓开通的换乘不可通行；未来模式下 pending 可参与规划（同 Android StationUtils.isClosed）。
+        if (detail.status === 'closed' || (detail.status === 'pending' && !data.future)) continue;
         const next = {
           station: state.station, lineId: toLine, serviceId: other,
-          seconds: state.seconds + sec, distance: state.distance,
+          seconds: state.seconds + detail.seconds, distance: state.distance,
           transfers: state.transfers + 1, fare: state.fare,
           stops: state.stops, crowd: state.crowd || 0,
-          path: state.path.slice(), edges: state.edges.slice(),
+          path: state.path.slice(),
+          edges: state.edges.concat([{
+            isTransfer: true, outStation: detail.outStation,
+            fareMode: detail.fareMode, transferName: detail.name,
+            seconds: detail.seconds,
+          }]),
           nodes: state.nodes.concat([nodeId(state.station, other)])
         };
         const id = nodeId(state.station, other);
@@ -350,6 +360,7 @@ function search(data: any, start: any, end: any, opts: any) {
           isVirtual: true, mode: vt.mode, lines: vt.lines,
           seconds: vt.seconds, from: state.station, to: other,
           lineId: vt.mode === 'bus' ? 'BUS' : 'WALK',
+          fareMode: vt.fareMode || 'split', note: vt.note || '',
         };
         for (const sid of graph.linesAt.get(other)) {
           const lineId = (graph.services.get(sid) || {}).lineId || sid;
@@ -388,9 +399,25 @@ function search(data: any, start: any, end: any, opts: any) {
 function finish(data: any, state: any, opts: any) {
   const edges = state.edges;
   const segments = [];
+  // 票价区间累计器：只有「分段计价（split）」的出站换乘才切断连续计费，
+  // 连续计价（continuous）不切断；纯步行区间不收起步价（对齐 FareCalculator）。
+  let totalFare = 0;
+  let partDist = 0;
+  let partLine = '';
+  const flushFare = () => {
+    if (partDist > 0) totalFare += D.fare(data, partDist, partLine);
+    partDist = 0;
+    partLine = '';
+  };
   // 步骤一：沿边序列分段。虚拟换乘边独立成段；同一服务（线路+交路）的连续乘车边合并入上一段。
+  // 站内换乘边（isTransfer）只参与票价切点判断，不产生展示分段（由服务变化自然切分）。
   for (const e of edges) {
+    if (e.isTransfer) {
+      if (e.outStation && e.fareMode === 'split') flushFare();
+      continue;
+    }
     if (e.isVirtual) {
+      if (e.fareMode !== 'continuous') flushFare();
       const lines = e.lines || [];
       segments.push({
         lineId: e.lineId,
@@ -401,9 +428,12 @@ function finish(data: any, state: any, opts: any) {
         from: e.from, to: e.to, stations: [e.from, e.to],
         distance: 0, seconds: e.seconds,
         isVirtual: true, mode: e.mode, lines,
+        fareMode: e.fareMode || 'split', note: e.note || '',
       });
       continue;
     }
+    if (partDist === 0) partLine = e.lineId;
+    partDist += e.distance;
     const last = segments[segments.length - 1];
     if (last && !last.isVirtual && last.serviceId === e.serviceId) {
       last.to = e.to;
@@ -424,9 +454,10 @@ function finish(data: any, state: any, opts: any) {
       });
     }
   }
-  // 步骤二：按总里程与首段线路计票价，并汇总展示字段（分钟数至少为 1）。
-  const totalFare = D.fare(data, state.distance,
-    segments.length ? segments[0].lineId : '');
+  flushFare();
+  // 步骤二：应用票价封顶并汇总展示字段（分钟数至少为 1）。
+  const cap = Number((data.raw.price || {}).fare_cap || 0);
+  if (cap > 0) totalFare = Math.min(totalFare, cap);
   return {
     path: state.path,
     nodes: state.nodes,

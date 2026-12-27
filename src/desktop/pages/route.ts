@@ -6,7 +6,7 @@ import { MetroData as D } from '../data';
  * 路线详情页模块：展示行程概览、分段乘坐明细与真实换乘时长，支持收藏/加入历史。
  *
  * 页面 id：route；路由参数 params.index 指定 ctx.state.results 中的第几条路线（缺省 0）。
- * 数据：ctx.state.results（由查询页或多站规划页写入 / 收藏页还原）、ctx.data（换乘明细）；
+ * 数据：ctx.state.results（由查询页写入 / 收藏页还原）、ctx.data（换乘明细）；
  *       写入本地存储 `favorites`（收藏，上限 100 条）与 `history`（行程历史，上限 100 条）。
  * 交互：「在地图上查看」跳 map 并带 path 参数 →「收藏路线」按 path 生成 sig 去重后写入 →
  *       「加入历史」把起终点与耗时写入历史。
@@ -81,9 +81,11 @@ function render(content: HTMLElement, ctx: PageContext) {
       seg.isVirtual
         ? UI.el('div', {
             class: 'small muted', style: { marginTop: '4px' },
-            text: seg.mode === 'bus'
+            // 与 MetroAndroid 同步：连续计价不切断票价，分段计价按两段独立计费
+            text: (seg.mode === 'bus'
               ? '公交接驳：' + ((seg.lines || []).join(' / ') || '出站公交')
-              : '出站步行换乘（独立计费）'
+              : '出站步行换乘') + '（' + (seg.fareMode === 'continuous' ? '连续计费' : '独立计费') + '）' +
+              (seg.note ? ' · ' + seg.note : '')
           })
         : UI.el('div', {
             class: 'small muted', style: { marginTop: '4px' },

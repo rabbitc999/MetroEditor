@@ -77,8 +77,17 @@ button { cursor: pointer; }
   border-bottom: none; font-size: 17px; font-weight: 700;
 }
 #pageTitle { display: none; }
-#topbarRight { margin-left: auto; display: flex; gap: 8px; align-items: center; }
+/* 顶栏右侧操作区：与窗口顶部留出间距，控件统一单行排列不换行；
+   间距放在本容器而非 #topbar，避免无操作按钮的页面出现空白顶栏。 */
+#topbarRight {
+  margin-left: auto; padding: 14px 0 18px;
+  display: flex; flex-wrap: nowrap; align-items: center;
+  gap: 12px; white-space: nowrap;
+}
 #topbarRight:empty { display: none; }
+/* 按钮、标签与下拉框均固定宽度自适应，防止下拉框挤占标签导致「城市」竖排换行 */
+#topbarRight .btn, #topbarRight .small, #topbarRight select { flex: none; white-space: nowrap; }
+#topbarRight select { width: auto; }
 .icon-btn {
   width: 34px; height: 34px; border: none; border-radius: 9px;
   background: transparent; color: var(--blue-dark); font-size: 20px;
@@ -123,6 +132,8 @@ input:focus, select:focus { border-color: var(--blue); }
 .btn.danger { background: var(--danger); }
 .btn-row { display: flex; gap: 16px; flex-wrap: wrap; align-items: center; margin-top: 16px; }
 .btn-row .btn { flex: none; white-space: nowrap; }
+/* 操作按钮行与紧随其后的列表之间留出间距，避免首行高亮背景贴住按钮下缘 */
+.btn-row + .list { margin-top: 16px; }
 
 /* ---------- 分段切换控件（查询策略选择） ---------- */
 .seg { display: inline-flex; background: var(--page); border-radius: 10px; padding: 3px; gap: 2px; }
@@ -196,7 +207,8 @@ body.editor-mode #topbar #menuBtn svg { width: 20px; height: 20px; display: bloc
 body.editor-mode #topbar #menuBtn:hover { background: #ffffff; color: #1b4f80; }
 body.editor-mode #sidebar { display: none; }
 body.editor-mode.editor-sidebar-open #sidebar { display: flex; }
-body.editor-mode #topbarRight { pointer-events: auto; }
+/* 编辑页顶栏悬浮在地图上方，取消常规页的顶部间距以保持与编辑器搜索框同一 y 轴 */
+body.editor-mode #topbarRight { pointer-events: auto; padding: 0; }
 /* 与编辑器 HUD 卡片同一套白色毛玻璃底，悬浮在地图上也能清晰可读 */
 body.editor-mode #topbarRight .btn {
   background: rgba(255, 255, 255, 0.95);

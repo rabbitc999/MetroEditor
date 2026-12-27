@@ -4,14 +4,13 @@ import { MetroData as D } from '../data';
 import { PageTools as T } from '../tools';
 
 /**
- * 站点信息模块：站点查询、线路归属、无障碍设施、换乘时间、外链与打卡。
+ * 站点信息模块：站点查询、线路归属、无障碍设施、换乘时间与外链。
  *
  * 页面 id：station；路由参数 params.name 指定站名（缺省展示站点列表）。
  * 数据：ctx.data.stationByName（站点）、stationDirections / stationLines（线路与方向）、
- *       raw.transfers（换乘时间）、accessibility（无障碍设施）、link（外部资料）；
- *       打卡写入本地存储 `checkins`（上限 200 条，最新在前）。
+ *       raw.transfers（换乘时间）、accessibility（无障碍设施）、link（外部资料）。
  * 交互：设为起点/终点写入 ctx.state.start/end →「从这里出发」跳查询页 →
- *       「站点打卡」写入 checkins → 顶栏「地图定位」（带 station 参数）与「返回列表」。
+ *       顶栏「地图定位」（带 station 参数）与「返回列表」。
  */
 
 
@@ -111,7 +110,7 @@ function renderDetail(content, ctx, name) {
       : null
   ]));
 
-  // ---------- 快捷操作（设为起终点 / 从这出发 / 打卡） ----------
+  // ---------- 快捷操作（设为起终点 / 从这出发） ----------
   wrap.appendChild(UI.card('快捷操作', [
     UI.el('div', { class: 'btn-row' }, [
       // 设为起点：写入 ctx.state.start，查询页渲染时会读取该值作为起点初值。
@@ -127,14 +126,7 @@ function renderDetail(content, ctx, name) {
       UI.button('从这里出发', () => {
         ctx.state.start = name;
         ctx.go('query');
-      }, 'secondary'),
-      // 站点打卡：最新记录插到最前，仅保留最近 200 条。
-      UI.button('站点打卡', async () => {
-        const list = await ctx.load('checkins', []);
-        list.unshift({ name, city: st.city || data.keyCity, at: Date.now() });
-        await ctx.save('checkins', list.slice(0, 200));
-        ctx.toast('已打卡：' + name);
-      }, 'ghost')
+      }, 'secondary')
     ])
   ]));
 

@@ -9,9 +9,12 @@
 // 关键约定：
 //   - 站名在同一项目中唯一，图节点键为「站名@@线路id」；
 //   - 时间单位为秒（对外展示再换算为分钟），里程单位为公里，票价单位为元；
-//   - 未来模式通过 visibleStationIds 过滤未来站/撤销站与对应区间。
+//   - 未来模式通过 visibleStationIds 过滤未来站/撤销站与对应区间；
+//   - 换乘口径与 MetroAndroid DataParser / StationUtils / FareCalculator 同步：
+//     transfers + transfer_types 决定状态与耗时，out_station_transfers 与 virtual_transfers
+//     的 fare_mode（continuous / split）决定出站换乘是否切断票价。
 
-import type { Fare, FareSystem, Line, Project, Station, VirtualTransferMode } from './types';
+import type { Fare, FareSystem, Line, Project, Station, TransferFareMode, VirtualTransferMode } from './types';
 import { haversineM } from './metro';
 
 // ---------- 对外类型 ----------
@@ -39,6 +42,12 @@ export interface PlanSegment {
   mode?: 'walk' | 'bus';
   /** 公交接驳线路一览 */
   busLines?: string[];
+  /** 接驳说明（走法、票价、时限） */
+  note?: string;
+  /** 该换乘段的计价方式：continuous 连续 / split 分段 */
+  fareMode?: TransferFareMode;
+  /** 进入本段前经过分段计价（split）出站换乘，结算时需先切断计费 */
+  splitBefore?: boolean;
 }
 
 /** 一条完整规划路线：途经站序、分段明细、总里程/耗时/换乘次数/站数与总票价。 */
@@ -99,6 +108,12 @@ interface Edge {
   isVirtual?: boolean;
   mode?: 'walk' | 'bus';
   busLines?: string[];
+  /** 出站换乘计价方式（continuous / split） */
+  fareMode?: TransferFareMode;
+  /** 同站出站换乘标记 */
+  outStation?: boolean;
+  /** 接驳说明 */
+  note?: string;
 }
 
 /** 线网图：邻接表、每站可达线路集合、线路与站点索引。 */
@@ -136,6 +151,9 @@ interface WipSeg {
   isVirtual?: boolean;
   mode?: 'walk' | 'bus';
   busLines?: string[];
+  fareMode?: TransferFareMode;
+  note?: string;
+  splitBefore?: boolean;
 }
 
 // ---------- 虚拟换乘方式选择 ----------
@@ -160,6 +178,27 @@ export function pickVirtualMode(v: { modes?: VirtualTransferMode[]; time_minutes
 /** 图节点键：「站名@@线路id」，同一站不同线路是不同节点。 */
 function nodeKey(station: string, lineId: string): string {
   return `${station}@@${lineId}`;
+}
+
+/** 站内换乘类型 ID：缺失类型表时视为可通行（对齐 DataParser.isInStationTransferType）。 */
+const IN_STATION_TRANSFER_TYPES = new Set([
+  'SAME', 'HALL', 'STAIR', 'CHANNEL', 'CHANNEL_LONG', 'OPERATING',
+]);
+
+/** 生成与顺序无关的无向对键，用于换乘规则查询。 */
+function pairKey(a: string, b: string): string {
+  return a < b ? `${a}|${b}` : `${b}|${a}`;
+}
+
+/** 归一化换乘状态：站内类型折叠为 operating，其余（out_station / pending / closed）转小写。 */
+function normalizeTransferStatus(rawType: string | undefined, typeStatus: string | undefined): string {
+  const raw = (typeStatus || rawType || 'OPERATING').toUpperCase();
+  return IN_STATION_TRANSFER_TYPES.has(raw) ? 'operating' : raw.toLowerCase();
+}
+
+/** 取出站换乘计价方式：缺省 continuous（与 StationUtils.getOutStationFareMode 一致）。 */
+function outStationFareMode(mode: string | undefined): TransferFareMode {
+  return mode === 'split' ? 'split' : 'continuous';
 }
 
 /** 当前时间轴下线路可见的站序。 */
@@ -206,9 +245,11 @@ function directionText(l: Line, from: string, to: string): string {
  *     （删站后已重连，保证导航与地图线位一致），否则按站序相邻连接；环线补末站→首站闭合边。
  *     单向边耗时 = 距离/限速 + 停站时间，距离 = 球面直线距离 × 绕行系数，速度上限 45 km/h；
  *     每条边同时添加反向边，构成无向图。
- *   - 同站换乘边：同一站点出现的线路两两双向连接，耗时 = 换乘步行 + 平均候车，里程 0。
+ *   - 同站换乘边：同一站点出现的线路两两双向连接，耗时按 transfers[].time → transfer_types[].time →
+ *     运营参数回退，再加平均候车；closed 与现在模式 pending 换乘禁行，里程 0；
  *   - 虚拟换乘边：异名站 a/b 各自所有线路组合双向连边（未来模式跳过已撤销规则），
- *     按 virtualMode 选择步行或公交方式计耗时，isVirtual 标记用于分段展示与票价切断。
+ *     合并 virtual_transfers 与异名站 out_station_transfers，按 virtualMode 选择步行或公交方式计耗时，
+ *     携带 fare_mode（continuous 不切断票价 / split 切断）与接驳说明。
  * @param project 项目数据
  * @param future 是否按未来模式（未来站/撤销站变更）建图
  * @param virtualMode 虚拟换乘方式偏好（auto / walk / bus）
@@ -219,6 +260,41 @@ export function buildGraph(project: Project, future = false, virtualMode: Virtua
   const lineMap = new Map(project.lines.map((l) => [l.id, l]));
   const adj = new Map<string, Edge[]>();
   const linesAt = new Map<string, Set<string>>();
+
+  // 换乘索引：类型表、显式换乘规则与同站出站换乘计价方式（对齐 DataParser.parseTransfers）
+  const transferTypes = new Map((project.transfer_types ?? []).map((t) => [t.id, t]));
+  const transferRules = new Map<string, { status: string; seconds: number; fareMode: TransferFareMode }>();
+  const params = (project as Project & { operation_params?: Record<string, unknown> }).operation_params ?? {};
+  const fallbackTransfer = Number(params.inner_transfer_time || TRANSFER_TIME);
+  const outStationTransfer = Number(params.out_station_transfer_time || 900);
+  for (const tr of project.transfers ?? []) {
+    if (!tr || !tr.station || !tr.from || !tr.to) continue;
+    const type = transferTypes.get(tr.transfer_type || '');
+    const status = normalizeTransferStatus(tr.transfer_type, type?.status);
+    const outStation = status === 'out_station';
+    const explicit = Number(tr.time || 0);
+    const typeTime = Number(type?.time || 0);
+    const seconds = explicit > 0 ? explicit
+      : (typeTime > 0 ? typeTime : (outStation ? outStationTransfer : fallbackTransfer));
+    transferRules.set(`${tr.station}|${pairKey(tr.from, tr.to)}`, {
+      status,
+      seconds,
+      fareMode: outStation ? outStationFareMode(tr.fare_mode) : 'continuous',
+    });
+  }
+  // 同站出站换乘补充表：按站名 + 线路对补齐计价方式
+  for (const ot of project.out_station_transfers ?? []) {
+    if (!ot || !ot.station_a || ot.station_a !== ot.station_b) continue;
+    for (const a of ot.lines_a ?? []) {
+      for (const b of ot.lines_b ?? []) {
+        if (a === b) continue;
+        const key = `${ot.station_a}|${pairKey(a, b)}`;
+        const rule = transferRules.get(key);
+        if (rule && rule.status === 'out_station' && !ot.fare_mode) continue;
+        transferRules.set(key, { status: 'out_station', seconds: outStationTransfer, fareMode: outStationFareMode(ot.fare_mode) });
+      }
+    }
+  }
 
   const addEdge = (from: string, edge: Edge): void => {
     let arr = adj.get(from);
@@ -283,7 +359,7 @@ export function buildGraph(project: Project, future = false, virtualMode: Virtua
     }
   }
 
-  // 同站换乘边：该站所有线路两两相连（双向）
+  // 同站换乘边：该站所有线路两两相连（双向），按显式规则取耗时、状态与出站换乘计价方式
   for (const [station, set] of linesAt) {
     if (set.size < 2) continue;
     const arr = Array.from(set);
@@ -291,36 +367,53 @@ export function buildGraph(project: Project, future = false, virtualMode: Virtua
       for (let j = i + 1; j < arr.length; j++) {
         const a = arr[i];
         const b = arr[j];
+        const rule = transferRules.get(`${station}|${pairKey(a, b)}`);
+        // 关闭或现在模式暂缓开通的换乘不可通行（未来模式允许 pending）
+        const status = rule?.status ?? 'operating';
+        if (status === 'closed' || (status === 'pending' && !future)) continue;
+        const seconds = (rule?.seconds ?? fallbackTransfer) + WAIT_TIME;
+        const outStation = status === 'out_station';
         addEdge(nodeKey(station, a), {
           to: nodeKey(station, b),
           toStation: station,
           toLine: b,
           distKm: 0,
-          seconds: TRANSFER_TIME + WAIT_TIME,
+          seconds,
           isTransfer: true,
+          outStation,
+          fareMode: rule?.fareMode ?? 'continuous',
         });
         addEdge(nodeKey(station, b), {
           to: nodeKey(station, a),
           toStation: station,
           toLine: a,
           distKm: 0,
-          seconds: TRANSFER_TIME + WAIT_TIME,
+          seconds,
           isTransfer: true,
+          outStation,
+          fareMode: rule?.fareMode ?? 'continuous',
         });
       }
     }
   }
 
-  // 异名站虚拟换乘边：按方式（步行 / 公交）选择耗时，并切断票价连续计费。
-  for (const v of project.virtual_transfers ?? []) {
-    if (!v || !v.station_a || !v.station_b) continue;
-    if (future && v.is_future_removed) continue;
+  // 异名站虚拟换乘边：合并 virtual_transfers 与异名站 out_station_transfers，
+  // 按方式（步行 / 公交）选择耗时，fare_mode 决定票价是否切断（缺省 split）。
+  const virtualRules = [
+    ...(project.virtual_transfers ?? []),
+    ...(project.out_station_transfers ?? [])
+      .filter((v) => v && v.station_a && v.station_b && v.station_a !== v.station_b),
+  ];
+  for (const v of virtualRules) {
+    if (!v || !v.station_a || !v.station_b || v.station_a === v.station_b) continue;
+    if (future && 'is_future_removed' in v && v.is_future_removed) continue;
     const aSet = linesAt.get(v.station_a);
     const bSet = linesAt.get(v.station_b);
     if (!aSet || !bSet) continue;
     const chosen = pickVirtualMode(v, virtualMode);
     if (!chosen) continue;
     const seconds = Math.max(1, Math.round(chosen.minutes * 60));
+    const fareMode: TransferFareMode = v.fare_mode === 'continuous' ? 'continuous' : 'split';
     for (const aLine of aSet) {
       for (const bLine of bSet) {
         addEdge(nodeKey(v.station_a, aLine), {
@@ -333,6 +426,8 @@ export function buildGraph(project: Project, future = false, virtualMode: Virtua
           isVirtual: true,
           mode: chosen.mode,
           busLines: chosen.lines,
+          fareMode,
+          note: v.note || '',
         });
         addEdge(nodeKey(v.station_b, bLine), {
           to: nodeKey(v.station_a, aLine),
@@ -344,6 +439,8 @@ export function buildGraph(project: Project, future = false, virtualMode: Virtua
           isVirtual: true,
           mode: chosen.mode,
           busLines: chosen.lines,
+          fareMode,
+          note: v.note || '',
         });
       }
     }
@@ -442,7 +539,9 @@ function findSpecialFare(project: Project, lineId: string, from: string, to: str
  * 按 FareCalculator 口径计算整条路线的票价与明细：特殊线路单独结算，其余按计价系统累计里程。
  * 算法说明：
  *   顺序扫描路线分段，维护一个「当前计费区间」累加器 acc；
- *   - 虚拟换乘段：不累计地铁里程，先结算当前区间（出站换乘两段独立计费）；
+ *   - 虚拟换乘段：不累计地铁里程；仅分段计价（split，缺省）切断当前区间，
+ *     连续计价（continuous）不切断，纯步行区间不收费；
+ *   - 同站出站换乘分段标记（splitBefore）：同样先结算当前区间再重新起算；
  *   - 特殊票价线路（all 或起止站匹配）：先结算当前区间，再单独生成一条明细；
  *   - 普通乘车段：按线路 fare_system 取计价系统 id；mergeAcrossSystems 为真时全部并入 metro。
  *     系统切换，或当前系统 combine=false（不与其他线合并计费）时，先结算再新开区间；
@@ -477,11 +576,13 @@ export function calcRouteFare(project: Project, segments: PlanSegment[]): { fare
   };
 
   for (const seg of segments) {
-    // 虚拟换乘切断：异名站之间不累计地铁里程，按两段独立计费
+    // 虚拟换乘：仅分段计价（缺省 split）切断计费，连续计价（continuous）保持累计
     if (seg.isVirtual) {
-      flush();
+      if (seg.fareMode !== 'continuous') flush();
       continue;
     }
+    // 同站分段计价出站换乘：进入下一段乘车前先结算当前区间
+    if (seg.splitBefore) flush();
     const special = findSpecialFare(project, seg.lineId, seg.from, seg.to);
     if (special != null) {
       flush();
@@ -610,6 +711,7 @@ function buildRoute(project: Project, g: Graph, goal: SearchState, weight: PlanW
 
   const segments: PlanSegment[] = [];
   let cur: WipSeg | null = null;
+  let pendingSplit = false;
   const finalize = (): void => {
     if (!cur) return;
     segments.push({
@@ -622,7 +724,9 @@ function buildRoute(project: Project, g: Graph, goal: SearchState, weight: PlanW
       distanceKm: cur.distanceKm,
       minutes: Math.max(1, Math.round(cur.seconds / 60)),
       direction: cur.direction,
-      ...(cur.isVirtual ? { isVirtual: true, mode: cur.mode, busLines: cur.busLines } : {}),
+      ...(cur.isVirtual
+        ? { isVirtual: true, mode: cur.mode, busLines: cur.busLines, fareMode: cur.fareMode, note: cur.note }
+        : (cur.splitBefore ? { splitBefore: true } : {})),
     });
     cur = null;
   };
@@ -649,11 +753,15 @@ function buildRoute(project: Project, g: Graph, goal: SearchState, weight: PlanW
         isVirtual: true,
         mode,
         busLines: lines,
+        fareMode: e.fareMode ?? 'split',
+        note: e.note || '',
       });
       continue;
     }
     if (e.isTransfer) {
       finalize();
+      // 同站分段计价出站换乘：下一段乘车前切断票价（与 StationUtils.isSplitFareTransferEdge 一致）
+      if (e.outStation && e.fareMode === 'split') pendingSplit = true;
       continue;
     }
     const line = g.lineMap.get(e.toLine);
@@ -676,7 +784,9 @@ function buildRoute(project: Project, g: Graph, goal: SearchState, weight: PlanW
         distanceKm: e.distKm,
         seconds: e.seconds,
         direction: directionText(line, fromStation, e.toStation),
+        splitBefore: pendingSplit,
       };
+      pendingSplit = false;
     }
   }
   finalize();

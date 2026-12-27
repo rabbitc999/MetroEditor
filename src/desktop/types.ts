@@ -96,6 +96,8 @@ export interface RawMap {
   transfers?: Record<string, unknown>[];
   /** 虚拟换乘（出站换乘）规则，支持步行/公交等多方式 */
   virtual_transfers?: Record<string, unknown>[];
+  /** 同站出站换乘规则（含连续/分段计价方式与时限） */
+  out_station_transfers?: Record<string, unknown>[];
   /** 换乘类型元信息（名称/状态/默认耗时） */
   transfer_types?: Record<string, unknown>[];
   /** 发车间隔时段规则 */
@@ -156,8 +158,10 @@ export interface DesktopBridge {
  * MetroData.create 生成的派生数据视图：raw 为原始 JSON，其余字段为预处理后的索引。
  * 各 Map 的键约定：
  * - stationByName：站名 -> RawStation；
- * - transferRules：`站名|线路A|线路B`（两线路无向排序）-> 换乘规则；
+ * - transferRules：`站名|线路A|线路B`（两线路无向排序）-> 换乘规则（附带归一化 status）；
+ * - outStationFareModes：`站名|线路A|线路B` -> 同站出站换乘计价方式（continuous / split）；
  * - virtualPairs：`站A|站B`（两站无向排序）-> 虚拟换乘多方式规则数组（walk/bus）；
+ * - virtualFareModes：`站A|站B` -> 异名站出站换乘计价方式（缺省 split）；
  * - typeTimes：换乘类型 ID -> 耗时（秒）；
  * - transferTypes：换乘类型 ID -> 类型元信息对象；
  * - headways：线路 ID -> 发车间隔时段数组；
@@ -174,8 +178,12 @@ export interface DesktopData {
   stationByName: Map<string, any>;
   /** `站名|线路A|线路B` -> 站内换乘规则 */
   transferRules: Map<string, any>;
+  /** `站名|线路A|线路B` -> 同站出站换乘计价方式 */
+  outStationFareModes: Map<string, any>;
   /** `站A|站B` -> 虚拟换乘方式数组 */
   virtualPairs: Map<string, any>;
+  /** `站A|站B` -> 异名站出站换乘计价方式 */
+  virtualFareModes: Map<string, any>;
   /** 换乘类型 ID -> 换乘耗时（秒） */
   typeTimes: Map<string, any>;
   /** 换乘类型 ID -> 换乘类型元信息 */

@@ -218,12 +218,28 @@ export interface Fare {
 
 // ---------- 换乘 ----------
 
+/** 出站换乘的计价方式：continuous 连续计费（不切断票价）/ split 分段计费（二次扣费）。 */
+export type TransferFareMode = 'continuous' | 'split';
+
 /** 同站换乘：station 站内 from 线 → to 线，transfer_type 为换乘类型（如 HALL / STAIR / CHANNEL）。 */
 export interface Transfer {
   station: string;
   from: string;
   to: string;
   transfer_type?: string;
+  /** 显式换乘耗时（秒），缺省时回退到换乘类型时间 */
+  time?: number;
+  /** 出站换乘计价方式（仅 OUT_STATION 类型有效） */
+  fare_mode?: TransferFareMode;
+}
+
+/** 换乘类型元信息：id 对应 transfers[].type，status 决定可通行性与是否出站。 */
+export interface TransferType {
+  id: string;
+  name: string;
+  time: number;
+  status: string;
+  security_check?: boolean;
 }
 
 /** 虚拟换乘的出行方式选项（步行 / 公交等） */
@@ -246,6 +262,23 @@ export interface VirtualTransfer {
   security_check?: boolean;
   is_future_removed?: boolean;
   via_directions?: unknown;
+  /** 计价方式：缺省 split（两段独立计费），continuous 表示时限内连续计费 */
+  fare_mode?: TransferFareMode;
+  /** 连续计价的时限（分钟） */
+  limit_minutes?: number;
+  /** 换乘走法、票价、时限等说明 */
+  note?: string;
+}
+
+/** 同站出站换乘规则：出闸再进站，区分连续计价与分段计价。 */
+export interface OutStationTransfer {
+  station_a: string;
+  station_b: string;
+  lines_a?: string[];
+  lines_b?: string[];
+  time_minutes: number;
+  fare_mode?: TransferFareMode;
+  limit_minutes?: number;
   note?: string;
 }
 
@@ -260,8 +293,12 @@ export interface Project {
   stations: Station[];
   lines: Line[];
   transfers?: Transfer[];
+  /** 换乘类型表（状态、耗时、中文名） */
+  transfer_types?: TransferType[];
   /** 异名站虚拟换乘（可含步行/公交多种方式） */
   virtual_transfers?: VirtualTransfer[];
+  /** 同站出站换乘规则（连续/分段计价） */
+  out_station_transfers?: OutStationTransfer[];
   /** 票价体系（可编辑） */
   fare?: Fare;
   /** 拥挤度规则（按方向 id） */

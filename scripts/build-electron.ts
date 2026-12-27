@@ -24,6 +24,42 @@ const BUNDLE_ONLY = process.argv.includes('--bundle');
 // ---------- 主流程 ----------
 
 /**
+ * 清理旧的输出目录，并容忍 Electron 自带回退包 default_app.asar 被系统进程占用。
+ * Windows 上 Defender / 搜索索引可能短暂持有该文件；本应用入口是 resources/app，
+ * 因此残留该回退包不影响新 exe，其余文件被占用才判定为旧实例未关闭。
+ * @param {string} outDir 输出目录（release/win）
+ */
+function cleanOutDir(outDir: string): void {
+  if (!fs.existsSync(outDir)) return;
+  const busyError = '无法清理旧的 release/win：请先关闭正在运行的 MetroEditor.exe 再重新打包';
+  try {
+    fs.rmSync(outDir, { recursive: true, force: true });
+    return;
+  } catch {
+    // 目录整体删除失败时逐项清理，定位具体被占用的文件
+  }
+  const fallbackAsar = path.join(outDir, 'resources', 'default_app.asar');
+  for (const name of fs.readdirSync(outDir)) {
+    const item = path.join(outDir, name);
+    try {
+      fs.rmSync(item, { recursive: true, force: true });
+    } catch {
+      if (name !== 'resources') throw new Error(busyError);
+      // resources 目录中只有 default_app.asar 允许残留，其余条目必须删除成功
+      for (const sub of fs.readdirSync(item)) {
+        const subItem = path.join(item, sub);
+        if (path.resolve(subItem) === path.resolve(fallbackAsar)) continue;
+        try {
+          fs.rmSync(subItem, { recursive: true, force: true });
+        } catch {
+          throw new Error(busyError);
+        }
+      }
+    }
+  }
+}
+
+/**
  * 打包 Electron 主进程/预加载；完整模式下继续生成 release/win 可执行壳。
  * 前置条件：已执行 npm run build（存在 dist/index.html）且 node_modules/electron 已安装。
  * 副作用：写入 dist-electron/，完整模式下删除并重建 release/win/。
@@ -67,11 +103,7 @@ async function main() {
   const outDir = path.join(ROOT, 'release', 'win');
   const appDir = path.join(outDir, 'resources', 'app');
   // 3) 清空并重建输出目录（若旧 exe 正在运行会删除失败，给出友好提示）
-  try {
-    fs.rmSync(outDir, { recursive: true, force: true });
-  } catch {
-    throw new Error('无法清理旧的 release/win：请先关闭正在运行的 MetroEditor.exe 再重新打包');
-  }
+  cleanOutDir(outDir);
   fs.mkdirSync(appDir, { recursive: true });
 
   // 复制 Electron 运行时（含 DLL / locales / pak），并把 electron.exe 改名为应用名

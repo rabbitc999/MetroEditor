@@ -136,9 +136,15 @@ export function importMetro(raw: MetroRaw): Project {
     stations: [],
     lines: [],
     transfers: [],
+    transfer_types: Array.isArray(raw.transfer_types)
+      ? (raw.transfer_types as Project['transfer_types'])
+      : undefined,
     virtual_transfers: Array.isArray(raw.virtual_transfers)
       ? (raw.virtual_transfers as Project['virtual_transfers'])
       : [],
+    out_station_transfers: Array.isArray(raw.out_station_transfers)
+      ? (raw.out_station_transfers as Project['out_station_transfers'])
+      : undefined,
   };
 
   // 站点：基础字段 + 每线平台坐标 + 别名/链接 + 无障碍信息
@@ -368,6 +374,9 @@ export function importMetro(raw: MetroRaw): Project {
       from,
       to,
       transfer_type: String(t?.type ?? 'HALL'),
+      ...(t?.time != null ? { time: Number(t.time) } : {}),
+      ...(t?.fare_mode === 'split' || t?.fare_mode === 'continuous'
+        ? { fare_mode: t.fare_mode } : {}),
     });
   }
 
@@ -810,6 +819,7 @@ function defaultTransferTypes(): Record<string, unknown>[] {
     { id: 'CHANNEL_LONG', name: '长距离通道换乘', time: 600, status: 'OPERATING', security_check: false },
     { id: 'CHANNEL_LONG_LONG', name: '长长距离通道换乘', time: 840, status: 'OPERATING', security_check: false },
     { id: 'OUT', name: '出站换乘', time: 600, status: 'OUT_STATION', security_check: false },
+    { id: 'OUT_STATION', name: '出站换乘', time: 600, status: 'OUT_STATION', security_check: false },
     { id: 'OUT_LONG', name: '长距离出站换乘', time: 900, status: 'OUT_STATION', security_check: false },
     { id: 'PENDING', name: '暂缓开通换乘', time: 300, status: 'PENDING', security_check: false },
   ];
@@ -983,7 +993,8 @@ export function exportMetro(p: Project): Record<string, unknown> {
         from: t.from,
         to: t.to,
         type: t.transfer_type || 'HALL',
-        time: 240,
+        time: t.time != null ? t.time : 240,
+        ...(t.fare_mode ? { fare_mode: t.fare_mode } : {}),
       });
     }
   }
@@ -1037,7 +1048,8 @@ export function exportMetro(p: Project): Record<string, unknown> {
         : [{ id: 'metro', name: '地铁', mode: 'ladder', combine: true, note: '' }],
       mergeAcrossSystems: p.fare?.mergeAcrossSystems ?? false,
     },
-    transfer_types: defaultTransferTypes(),
+    transfer_types: p.transfer_types?.length ? p.transfer_types : defaultTransferTypes(),
+    out_station_transfers: p.out_station_transfers ?? [],
     operator_companies: [],
     stations: stationsJson,
     lines: linesJson,

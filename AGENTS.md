@@ -41,6 +41,7 @@ npm run test:desktop   # 16 城 JSON 结构/里程、规划、票价、入口与
 npm run test:virtual   # 两套规划器虚拟换乘（auto / walk / bus）
 npm run build          # Vite 三入口构建（index.html / editor.html / map.html）
 npm run package:exe    # 重新生成 release/win/MetroEditor.exe（会先终止旧实例）
+build.ps1 / build.cmd / build.sh  # 一键构建 exe（检查依赖、补装 Electron 运行时、关闭旧实例）
 npm run build:roadnet -- osm/china-261219.osm.pbf   # 按 bbox 重生成路网（需本机 Python + MetroAndroid tools）
 ```
 

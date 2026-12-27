@@ -10,8 +10,31 @@
  * - 派生视图 data.future 决定“现在 / 未来”时间轴，同一份 raw 可派生两份视图；
  * - stations 非数组（非 v2 格式）时 create 直接抛错；
  * - 方向可见性：快车方向不单独成图；未来轴隐藏 is_future_removed，现在轴隐藏 is_future；
- * - 在建站（status='pending'）不参与建图，其区间距离并入前一站 next 与 pendingBefore。
+ * - 在建站（status='pending'）不参与建图，其区间距离并入前一站 next 与 pendingBefore；
+ * - 换乘口径与 MetroAndroid DataParser / StationUtils 同步：transfers + transfer_types 决定
+ *   换乘状态（operating / out_station / pending / closed）与耗时，out_station_transfers 与
+ *   virtual_transfers 的 fare_mode 决定出站换乘是否切断票价（continuous 连续 / split 分段）。
  */
+
+// ---------- 换乘状态与计价方式 ----------
+
+/** 站内换乘类型 ID：在 transfer_types 缺失时统一视为可通行（对齐 DataParser.isInStationTransferType）。 */
+const IN_STATION_TRANSFER_TYPES = new Set([
+  'SAME', 'HALL', 'STAIR', 'CHANNEL', 'CHANNEL_LONG', 'OPERATING',
+]);
+
+/**
+ * 归一化换乘状态：优先取换乘类型的 status，其次取规则 type；
+ * 站内换乘类型折叠为 operating，其余保留小写（如 out_station / closed / pending）。
+ * @param {object} rule 换乘规则（raw.transfers 条目）
+ * @param {object} [type] 换乘类型元信息（raw.transfer_types 条目）
+ * @return {string} 归一化后的状态
+ */
+function normalizeTransferStatus(rule: any, type?: any): string {
+  const raw = (type && type.status) || (rule && rule.type) || 'OPERATING';
+  const text = String(raw).toUpperCase();
+  return IN_STATION_TRANSFER_TYPES.has(text) ? 'operating' : text.toLowerCase();
+}
 
 // ---------- 基础工具：区间键与数组兜底 ----------
 
@@ -97,8 +120,10 @@ function dirKey(lineId: any, dir: any) {
  * 索引构建总览（对应 DesktopData 各字段）：
  * - stationByName：站名 -> 站点对象；
  * - crowdRules：原始 crowd_rules 的 id 是 direction.id，先建 dirId -> `线路|方向` 映射再转换；
- * - transferRules：`站名|线路A|线路B`（无向）-> 站内换乘规则；
+ * - transferRules：`站名|线路A|线路B`（无向）-> 站内换乘规则（附带归一化 status）；
+ * - outStationFareModes：`站名|线路A|线路B` -> 同站出站换乘计价方式（continuous / split）；
  * - virtualPairs：`站A|站B`（无向）-> 该对异名站可用的多种换乘方式（walk / bus，同方式去重）；
+ * - virtualFareModes：`站A|站B` -> 异名站出站换乘计价方式（缺省 split）；
  * - typeTimes / transferTypes：换乘类型 ID -> 耗时（秒）/ 元信息；
  * - headways：线路 ID -> 发车间隔时段数组；openTimes：线路 ID -> 首末班时间规则。
  * @param {object|string} raw 地图 JSON（对象或字符串）
@@ -118,7 +143,9 @@ function create(raw: any, future: boolean): any {
     keyCity: raw.key_city || (raw.stations[0] && raw.stations[0].city) || '',
     stationByName: new Map(),
     transferRules: new Map(),
+    outStationFareModes: new Map(),
     virtualPairs: new Map(),
+    virtualFareModes: new Map(),
     typeTimes: new Map(),
     transferTypes: new Map(),
     crowdRules: [],
@@ -145,35 +172,70 @@ function create(raw: any, future: boolean): any {
     factor: Number(cr.factor || 1),
     days: asArray(cr.days)
   }));
-  // 换乘规则按「站|两线路无向键」索引，查找时忽略线路先后顺序。
-  for (const t of asArray(raw.transfers)) {
-    const key = t.station + '|' + pairKey(t.from, t.to);
-    data.transferRules.set(key, t);
+  // 换乘类型：先建索引，供换乘规则归一化状态与回退耗时使用。
+  for (const t of asArray(raw.transfer_types)) {
+    data.typeTimes.set(t.id, Number(t.time || 300));
+    data.transferTypes.set(t.id, t);
   }
-  // 虚拟换乘（出站换乘）：按两站无向键索引，保留步行/公交等多种方式与耗时。
-  // 新版地图直接用 modes 数组给出多方式；旧版只有 mode/time_minutes，这里折算成单元素 modes。
-  // 同一对站点的多条规则合并进同一个数组，按 mode 去重。
-  for (const v of asArray(raw.virtual_transfers)) {
+  // 换乘规则按「站|两线路无向键」索引，查找时忽略线路先后顺序；
+  // 出站换乘（out_station）另记 fare_mode，供票价分段判断是否切断计费。
+  for (const t of asArray(raw.transfers)) {
+    if (!t || !t.station || !t.from || !t.to) continue;
+    const key = t.station + '|' + pairKey(t.from, t.to);
+    const type = data.transferTypes.get(t.type);
+    const status = normalizeTransferStatus(t, type);
+    data.transferRules.set(key, Object.assign({}, t, { status }));
+    if (status === 'out_station') {
+      data.outStationFareModes.set(key, t.fare_mode === 'split' ? 'split' : 'continuous');
+    }
+  }
+  // 同站出站换乘补充表：按站名与两条线路，补齐计价方式与换乘说明（旧版数据可能没有 fare_mode）。
+  for (const ot of asArray(raw.out_station_transfers)) {
+    if (!ot || !ot.station_a || !ot.station_b || ot.station_a !== ot.station_b) continue;
+    const linesA = asArray(ot.lines_a);
+    const linesB = asArray(ot.lines_b);
+    for (const a of linesA) {
+      for (const b of linesB) {
+        if (a === b) continue;
+        const key = ot.station_a + '|' + pairKey(a, b);
+        if (!data.outStationFareModes.has(key)) {
+          data.outStationFareModes.set(key, ot.fare_mode === 'split' ? 'split' : 'continuous');
+        }
+      }
+    }
+  }
+  // 虚拟换乘（出站换乘）：合并 virtual_transfers 与异名站 out_station_transfers，
+  // 按两站无向键索引，保留步行/公交等多种方式、耗时与连续/分段计价口径。
+  // 新版地图用 modes 数组给出多方式；旧版只有 mode/time_minutes，折算成单元素 modes。
+  const addVirtual = (v: any, defaultMode: 'continuous' | 'split'): void => {
+    if (!v || !v.station_a || !v.station_b || v.station_a === v.station_b) return;
     const modes = (Array.isArray(v.modes) && v.modes.length ? v.modes : [
       { mode: v.mode === 'bus' ? 'bus' : 'walk', minutes: Number(v.time_minutes || 6), label: v.mode === 'bus' ? '公交' : '步行' },
     ]).filter((m: any) => m && (m.mode === 'walk' || m.mode === 'bus'));
     const key = pairKey(v.station_a, v.station_b);
+    const fareMode = v.fare_mode === 'continuous' ? 'continuous' : defaultMode;
+    if (!data.virtualFareModes.has(key) || fareMode === 'split') data.virtualFareModes.set(key, fareMode);
     let prev = data.virtualPairs.get(key);
     if (!prev) {
       prev = [];
       data.virtualPairs.set(key, prev);
     }
     for (const m of modes) {
-      // 分钟换算为秒，最少 1 秒；lines 为该接驳方式可换乘的公交线路等附加信息。
-      const rule = { mode: m.mode, seconds: Math.max(1, Math.round(Number(m.minutes || 6) * 60)), lines: asArray(m.lines), label: m.label || (m.mode === 'bus' ? '公交' : '步行') };
+      // 分钟换算为秒，最少 1 秒；lines 为该接驳方式可换乘的公交线路，note 为换乘说明。
+      const rule = {
+        mode: m.mode,
+        seconds: Math.max(1, Math.round(Number(m.minutes || v.time_minutes || 6) * 60)),
+        lines: asArray((m.lines && m.lines.length) ? m.lines : v.bus_lines),
+        label: m.label || (m.mode === 'bus' ? '公交' : '步行'),
+        fareMode,
+        limitMinutes: Number(v.limit_minutes || 0),
+        note: v.note || '',
+      };
       if (!prev.some((x: any) => x.mode === rule.mode)) prev.push(rule);
     }
-  }
-  // 换乘类型：同时存耗时（秒）与类型元信息（名称/状态）。
-  for (const t of asArray(raw.transfer_types)) {
-    data.typeTimes.set(t.id, Number(t.time || 300));
-    data.transferTypes.set(t.id, t);
-  }
+  };
+  for (const v of asArray(raw.virtual_transfers)) addVirtual(v, 'split');
+  for (const ot of asArray(raw.out_station_transfers)) addVirtual(ot, 'split');
   // 发车间隔规则按线路 ID 建索引。
   for (const h of asArray(raw.headway_rules)) {
     data.headways.set(h.id, asArray(h.periods));
@@ -368,15 +430,20 @@ function transferSeconds(data: any, station: any, fromLine: any, toLine: any, fr
  * @param {string} a 站名一
  * @param {string} b 站名二
  * @param {string} [pref] 方式偏好：auto / walk / bus
- * @return {{mode:string, seconds:number, lines:string[], label:string}|null}
+ * @return {{mode:string, seconds:number, lines:string[], label:string, fareMode:string, limitMinutes:number, note:string}|null}
  */
 function virtualOption(data: any, a: any, b: any, pref = 'auto') {
-  const rules = data.virtualPairs.get(pairKey(a, b));
+  const key = pairKey(a, b);
+  const rules = data.virtualPairs.get(key);
   if (!rules || !rules.length) return null;
   // pref='auto' 时在全部方式中取耗时最短者；否则只保留对应方式。
   const pool = pref === 'auto' ? rules : rules.filter((r: any) => r.mode === pref);
   if (!pool.length) return null;
-  return pool.reduce((best: any, r: any) => (r.seconds < best.seconds ? r : best));
+  const best = pool.reduce((x: any, r: any) => (r.seconds < x.seconds ? r : x));
+  return Object.assign({}, best, {
+    // 异名站出站换乘缺省按分段计价（与 StationUtils.getCrossStationFareMode 一致）
+    fareMode: best.fareMode || data.virtualFareModes.get(key) || 'split',
+  });
 }
 
 // ---------- 时间、发车间隔与拥挤度 ----------
@@ -498,34 +565,44 @@ function crowdFactor(data: any, directionKey: any, minutes?: any) {
 // ---------- 换乘明细与时间换算 ----------
 
 /**
- * 换乘明细：优先用显式规则的 time，否则按换乘类型时间回退；同时给出名称与是否出站。
+ * 换乘明细：按 MetroAndroid DataParser / StationUtils 口径解析换乘状态、耗时与计价方式。
+ * 耗时优先级：显式 transfers[].time > transfer_types[].time > 出站换乘时间 / 站内换乘默认时间。
  * @param {object} data MetroData 派生数据
  * @param {string} station 换乘站名
  * @param {string} fromLine 当前线路 ID
  * @param {string} toLine 目标线路 ID
- * @return {{seconds:number, type:string, name:string, status:string, outStation:boolean}} 换乘信息
+ * @param {string} [fromService] 当前交路服务 ID（同线换交路时用于区分）
+ * @param {string} [toService] 目标交路服务 ID
+ * @return {{seconds:number, type:string, name:string, status:string, outStation:boolean, fareMode:string}} 换乘信息
  */
 function transferDetail(data: any, station: any, fromLine: any, toLine: any, fromService?: any, toService?: any) {
+  const params = data.raw.operation_params || {};
+  const fallback = Number(params.inner_transfer_time || 300);
   if (fromLine === toLine && fromService === toService) {
-    return { seconds: 0, type: '同线', status: 'OPERATING', name: '站内换乘' };
+    return { seconds: 0, type: '同线', status: 'operating', name: '站内换乘', outStation: false, fareMode: 'continuous' };
   }
-  // 无显式规则时：回退到换乘类型耗时，再回退到运营参数 inner_transfer_time（默认 5 分钟）。
-  const direct = data.transferRules.get(station + '|' + pairKey(fromLine, toLine));
+  const key = station + '|' + pairKey(fromLine, toLine);
+  const direct = data.transferRules.get(key);
   const type = direct ? data.transferTypes.get(direct.type) : null;
-  const fallback = Number((data.raw.operation_params || {}).inner_transfer_time || 300);
   // 同线不同交路/支线换乘（如广州 14 号线在新和换镇龙方向）：乘客需下车换车，按站内换乘耗时计。
   if (fromLine === toLine) {
-    return { seconds: fallback, type: '同线换交路', status: 'OPERATING', name: '站内换乘' };
+    return { seconds: fallback, type: '同线换交路', status: 'operating', name: '站内换乘', outStation: false, fareMode: 'continuous' };
   }
-  const seconds = direct && Number(direct.time) > 0
-    ? Number(direct.time)
-    : (data.typeTimes.get(direct && direct.type) || fallback);
+  const status = direct ? (direct.status || normalizeTransferStatus(direct, type)) : 'operating';
+  const outStation = status === 'out_station';
+  const explicit = direct && Number(direct.time) > 0 ? Number(direct.time) : 0;
+  const typeTime = type && Number(type.time) > 0 ? Number(type.time) : 0;
+  // 出站换乘在缺显式耗时时用 out_station_transfer_time，其余用 inner_transfer_time。
+  const seconds = explicit > 0 ? explicit
+    : (typeTime > 0 ? typeTime : (outStation ? Number(params.out_station_transfer_time || 900) : fallback));
   return {
     seconds,
     type: direct ? (direct.type || '站内换乘') : '站内换乘',
     name: type ? (type.name || direct.type) : (direct ? direct.type : '站内换乘'),
-    status: type ? (type.status || 'OPERATING') : 'OPERATING',
-    outStation: type ? type.status === 'OUT_STATION' || type.status === 'OUT_LONG' : false
+    status,
+    outStation,
+    // 同站出站换乘缺省连续计价（旧数据兼容），与 StationUtils.getOutStationFareMode 一致
+    fareMode: outStation ? (data.outStationFareModes.get(key) || 'continuous') : 'continuous',
   };
 }
 
@@ -538,73 +615,6 @@ function toMinutes(text?: any) {
   if (!text) return 0;
   const parts = String(text).split(':').map(Number);
   return (parts[0] || 0) * 60 + (parts[1] || 0);
-}
-
-// ---------- 球面距离与多站顺序 ----------
-
-/**
- * 用 Haversine 公式计算两经纬度的球面距离。
- * @param {{lat:number, lon:number}} a 起点（纬度 lat、经度 lon）
- * @param {{lat:number, lon:number}} b 终点
- * @return {number} 距离（km）；坐标缺失或非法时返回 Infinity
- */
-function haversine(a: any, b: any) {
-  if (!a || !b) return Infinity;
-  // 地球平均半径（km）；非法纬度直接判为不可计算。
-  const R = 6371.0088;
-  const p1 = Number(a.lat) * Math.PI / 180, p2 = Number(b.lat) * Math.PI / 180;
-  if (!Number.isFinite(p1) || !Number.isFinite(p2)) return Infinity;
-  const dp = p2 - p1, dl = (Number(b.lon) - Number(a.lon)) * Math.PI / 180;
-  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(h));
-}
-
-/**
- * 多站顺序：固定起终点，中间点按最近邻贪心串起，再用 2-opt 消除局部绕路。
- * 距离使用经纬度球面距离；无坐标的站点会被忽略。
- * @param {object} data MetroData 派生数据
- * @param {string} start 起点站名
- * @param {string} end 终点站名
- * @param {string[]} points 中间站名数组
- * @return {string[]} 含起终点的访问顺序
- */
-function multiStopOrder(data: any, start: any, end: any, points: any) {
-  const get = (name: any) => data.stationByName.get(name);
-  const distance = (a: any, b: any) => haversine(get(a), get(b));
-  const order = [start];
-  const used = new Set([start]);
-  const pool = asArray(points);
-  let current = start;
-  // 步骤一：最近邻贪心，每次从尚未访问且带坐标的中间站中选距当前站最近者。
-  for (let i = 0; i < pool.length; i++) {
-    let next = null, best = Infinity;
-    for (const candidate of pool) {
-      if (!candidate || used.has(candidate) || !get(candidate)) continue;
-      const d = distance(current, candidate);
-      if (d < best) { best = d; next = candidate; }
-    }
-    if (!next) break;
-    order.push(next);
-    used.add(next);
-    current = next;
-  }
-  order.push(end);
-  // 步骤二：2-opt 局部优化，反复尝试交换相邻两点，若总路程变短则保留交换。
-  // 注：起终点约定固定，但当前交换范围覆盖索引 1..length-3，整体路径长度仍单调下降。
-  if (order.length > 3) {
-    let improved = true;
-    while (improved) {
-      improved = false;
-      for (let i = 1; i < order.length - 2; i++) {
-        const before = distance(order[i - 1], order[i]) + distance(order[i], order[i + 1]);
-        const tmp = order[i]; order[i] = order[i + 1]; order[i + 1] = tmp;
-        const after = distance(order[i - 1], order[i]) + distance(order[i], order[i + 1]);
-        if (after < before) improved = true;
-        else { const back = order[i]; order[i] = order[i + 1]; order[i + 1] = back; }
-      }
-    }
-  }
-  return order;
 }
 
 // ---------- 票价与运营公司 ----------
@@ -703,8 +713,8 @@ const api = {
   visibleDirections, allCities, lineLength, networkLength,
   stationLines, isLineVisible, visibleLineIds, futureOnlyLineIds, lineStatus,
   stationDirections, transferSeconds, transferDetail, virtualSeconds, virtualOption,
-  headwaySeconds, crowdFactor, dayName, formatDays, minutesNow, toMinutes, fare, haversine,
-  multiStopOrder, operatorCompanies, operatorForLine, fareRules
+  headwaySeconds, crowdFactor, dayName, formatDays, minutesNow, toMinutes, fare,
+  operatorCompanies, operatorForLine, fareRules
 };
 
 /** 地图数据层（派生视图与查询工具集），规划器与各功能页均通过此对象读取数据。 */

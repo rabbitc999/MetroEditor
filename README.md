@@ -39,6 +39,8 @@ npm install
 npm run package:exe   # 生成 release/win/MetroEditor.exe
 ```
 
+也可以直接运行 `build.ps1`、`build.cmd` 或 `build.sh`（Git Bash 下）一键构建 exe，脚本会自动检查依赖、补装 Electron 运行时并关闭旧实例。
+
 开发时想开窗口热调就运行 `npm run desktop`；想在浏览器里调就运行 `npm run dev`，然后打开 <http://localhost:5173/>。
 
 地名搜索索引已经随 exe 打包（可选）；浏览器模式如需自己生成，运行 `npm run build:index`（一次性，几分钟）。

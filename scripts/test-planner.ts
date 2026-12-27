@@ -118,7 +118,8 @@ check('2号航站楼→左家庄 有结果', !!sdz);
 if (sdz) {
   console.log('      分段:', sdz.segments.map((s) => `${s.lineName}(${s.from}→${s.to} ${s.distanceKm.toFixed(1)}km)`).join(' | '));
   console.log('      明细:', sdz.fareDetails.map((d) => `${d.lineName}[${d.systemName}] ${d.distanceKm.toFixed(1)}km ¥${d.total}`).join(' + '));
-  check('机场线 ¥25 + 普通地铁 ¥3 = ¥28', sdz.fare === 28, `实际 ¥${sdz.fare}`);
+  // 同步 MetroAndroid 换乘耗时后路径与 Android 侧一致：首都机场线 ¥25 + 普通地铁 ¥4 = ¥29
+  check('机场线 ¥25 + 普通地铁 ¥4 = ¥29', sdz.fare === 29, `实际 ¥${sdz.fare}`);
   check('明细含特殊线路与地铁两段', sdz.fareDetails.length >= 2 && sdz.fareDetails.some((d) => d.isSpecial && d.total === 25));
 }
 const sdOnly = planRoute(p, '2号航站楼', '三元桥', { weight: 'fast' });
@@ -133,6 +134,24 @@ if (dxj2) {
   console.log('      大兴机场→大兴新城:', `¥${dxj2.fare}`, dxj2.fareDetails.map((d) => `${d.lineName}[${d.systemName}] ¥${d.total}`).join(' + '));
   check('大兴机场线 大兴机场→大兴新城 ¥25', dxj2.fare === 25, `¥${dxj2.fare}`);
 }
+
+// --- 7. 出站换乘计价口径（与 MetroAndroid FareCalculator 同步） ---
+console.log('\n7) 出站换乘连续 / 分段计价');
+const mapDir = 'D:/Desktop/Workspace/MetroAndroid/map/json/';
+const pWh = importMetro(JSON.parse(readFileSync(mapDir + '武汉地铁.json', 'utf8')));
+const rWh = planRoute(pWh, '武汉火车站', '厂前', { weight: 'fast' });
+check('武汉连续计价虚拟换乘不切断票价', !!rWh && rWh.fareDetails.length === 1
+  && rWh.segments.some((s) => s.isVirtual && s.fareMode === 'continuous'),
+  rWh ? `¥${rWh.fare} / ${rWh.fareDetails.length} 段明细` : '不可达');
+const pSz = importMetro(JSON.parse(readFileSync(mapDir + '深圳地铁.json', 'utf8')));
+const rBus = planRoute(pSz, '梅塘', '深理工', { weight: 'fast' });
+check('纯公交接驳区间票价为 0', !!rBus && rBus.fare === 0
+  && rBus.segments.some((s) => s.isVirtual && s.fareMode === 'split'),
+  rBus ? `¥${rBus.fare} / ${rBus.segments[0].mode}` : '不可达');
+const rSz = planRoute(pSz, '上梅林', '梅林关', { weight: 'fast' });
+check('分段计价虚拟换乘切断票价', !!rSz && rSz.fare === 2
+  && rSz.segments.some((s) => s.isVirtual && s.fareMode === 'split'),
+  rSz ? `¥${rSz.fare} / ${rSz.fareDetails.length} 段明细` : '不可达');
 
 console.log(`\n${failed === 0 ? '全部通过 ✓' : `${failed} 项失败 ✗`}`);
 process.exitCode = failed === 0 ? 0 : 1;

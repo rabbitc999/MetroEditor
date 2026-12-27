@@ -2,7 +2,7 @@
 //
 // 运行环境：Node.js CLI 测试脚本（tsx 运行，如 npm run test:desktop）。
 // 覆盖范围：resources/maps 下 16 份地图的 v2 结构与双时间轴里程、北京/上海路径规划、
-//           三入口 HTML 与源码集成断言、时间轴线路分类、拥挤度/换乘/票价/运营规则、自定义权重与多站规划。
+//           三入口 HTML 与源码集成断言、时间轴线路分类、拥挤度/换乘/票价/运营规则与自定义权重。
 // 约定：每项检查打印 PASS/FAIL；存在失败时进程退出码为 1，全部通过为 0。
 
 import fs from 'node:fs';
@@ -129,13 +129,13 @@ check('拥挤度规则映射', bj.crowdRules.length > 0 && bj.crowdRules[0].dirK
 check('非高峰拥挤倍率中性', D.crowdFactor(bj, 'B2|B2_0', 600) === 1);
 const transfer = D.transferDetail(bj, '西直门', 'B2', 'B4');
 check('换乘类型明细可用', transfer.seconds > 0 && !!transfer.name, transfer.name + ' / ' + transfer.seconds + ' 秒');
-check('换乘类型返回中文名', transfer.name === '站厅换乘', transfer.name);
+check('换乘类型返回中文名（同步 MetroAndroid 换乘表）', transfer.name === '同台换乘', transfer.name);
 check('运营公司按线路查询', !!D.operatorForLine(bj, 'B1'));
 check('运营公司按城市查询', D.operatorCompanies(bj, '北京').length > 0);
 check('票价规则可读', D.fareRules(bj).segments.length > 0);
 check('计价方式中文映射', fs.readFileSync(path.join(srcDir, 'pages', 'city.ts'), 'utf8').indexOf("distance: '按里程分段'") >= 0);
 
-// ---------- 自定义权重 / 多站顺序 / 星期格式化 ----------
+// ---------- 自定义权重 / 星期格式化 ----------
 const custom = P.plan(bj, '西直门', '国贸', {
   weights: { distance: 0.02, transfer: 0.5, money: 0.2, time: 0.01, station: 0.1, crowd: 0.1 },
   minutes: 480,
@@ -143,11 +143,59 @@ const custom = P.plan(bj, '西直门', '国贸', {
 check('自定义权重规划可用', !!custom && custom.weight === 'custom' && custom.stops > 0);
 check('结果含间隔与拥挤度', !!custom && custom.segments.every((s: any) => s.headwaySeconds > 0 && s.crowdFactor > 0));
 
-const order = D.multiStopOrder(bj, '西直门', '国贸', ['积水潭', '建国门', '鼓楼大街']);
-check('多站规划顺序完整', order[0] === '西直门' && order[order.length - 1] === '国贸' && order.length === 5, order.join(' → '));
 check('星期显示为中文', D.formatDays(['mon', 'tue', 'wed', 'thu', 'fri']) === '工作日'
   && D.formatDays(['sat', 'sun']) === '周末'
   && D.formatDays(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']) === '每日');
+
+// ---------- 与 MetroAndroid 同步：换乘规则与出站换乘计价 ----------
+const refDir = path.join(ROOT, '..', 'MetroAndroid', 'map', 'json');
+if (fs.existsSync(refDir)) {
+  let synced = 0;
+  for (const file of files) {
+    const refPath = path.join(refDir, file);
+    if (!fs.existsSync(refPath)) continue;
+    const ref = JSON.parse(fs.readFileSync(refPath, 'utf8'));
+    const cur = JSON.parse(fs.readFileSync(path.join(dir, file), 'utf8'));
+    const same = ['transfers', 'transfer_types', 'out_station_transfers']
+      .every((k) => JSON.stringify(ref[k] ?? null) === JSON.stringify(cur[k] ?? null));
+    if (same) synced++;
+    else check(file + ' 换乘规则与 MetroAndroid 一致', false);
+  }
+  check('16 城换乘规则与 MetroAndroid 一致', synced === files.length, synced + '/' + files.length);
+}
+
+const shTransfer = D.transferDetail(sh, '曹杨路', 'S11', 'S14');
+check('同站出站换乘状态与连续计价', shTransfer.status === 'out_station'
+  && shTransfer.outStation && shTransfer.fareMode === 'continuous' && shTransfer.seconds === 480,
+  shTransfer.name + ' / ' + shTransfer.seconds + ' 秒 / ' + shTransfer.fareMode);
+const shSplit = D.transferDetail(sh, '国家会展中心', 'S17', 'S2');
+check('同站分段计价出站换乘', shSplit.status === 'out_station' && shSplit.fareMode === 'split',
+  shSplit.fareMode + ' / ' + shSplit.seconds + ' 秒');
+
+const wh = D.create(JSON.parse(fs.readFileSync(path.join(dir, '武汉地铁.json'), 'utf8')), false);
+const whVt = D.virtualOption(wh, '汉口火车站', '汉口站北广场');
+check('武汉连续计价虚拟换乘与时限', !!whVt && whVt.fareMode === 'continuous'
+  && whVt.limitMinutes === 45, whVt ? whVt.fareMode + ' / ' + whVt.limitMinutes + ' 分钟' : '无规则');
+const rWh = P.plan(wh, '武汉火车站', '厂前', { weight: 'fast' })[0];
+check('连续计价虚拟换乘不切断票价', Boolean(rWh && rWh.segments.length === 2
+  && rWh.segments[0].isVirtual && rWh.segments[0].fareMode === 'continuous'
+  && rWh.fare === D.fare(wh, rWh.distance, rWh.segments[1].lineId)),
+  rWh ? '¥' + rWh.fare + '（单段基准 ¥' + D.fare(wh, rWh.distance, rWh.segments[1].lineId) + '）' : '不可达');
+
+const sz = D.create(JSON.parse(fs.readFileSync(path.join(dir, '深圳地铁.json'), 'utf8')), false);
+const szBus = D.virtualOption(sz, '梅塘', '深理工');
+check('深圳脱网公交接驳与分段计价', !!szBus && szBus.mode === 'bus'
+  && szBus.fareMode === 'split' && (szBus.lines || []).some((l: string) => l.indexOf('莞深畅行接驳线') >= 0),
+  szBus ? szBus.mode + ' / ' + szBus.fareMode + ' / ' + szBus.lines.join('、') : '无规则');
+const rSzSplit = P.plan(sz, '上梅林', '梅林关', { weight: 'fast' })[0];
+check('分段计价虚拟换乘切断票价且纯步行不计费', Boolean(rSzSplit
+  && rSzSplit.segments.some((s: any) => s.isVirtual && s.fareMode === 'split')
+  && rSzSplit.fare === D.fare(sz, rSzSplit.distance, rSzSplit.segments[0].lineId)),
+  rSzSplit ? '¥' + rSzSplit.fare + ' / ' + rSzSplit.segments.length + ' 段' : '不可达');
+const szOut = D.transferDetail(sz, '福田口岸', 'SZ4', 'SZ10');
+check('深圳福田口岸同站分段计价出站换乘', szOut.status === 'out_station'
+  && szOut.fareMode === 'split' && szOut.seconds === 180,
+  szOut.fareMode + ' / ' + szOut.seconds + ' 秒');
 
 console.log('\n' + (failed ? failed + ' 项失败' : '全部通过'));
 process.exit(failed ? 1 : 0);
