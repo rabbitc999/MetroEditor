@@ -25,15 +25,36 @@ import { PageTools as T } from '../tools';
  * @return {HTMLElement} 方向卡片节点
  */
 function directionCard(ctx, id, dir, index) {
-  // 站点链：只取运营中的站（openStations），站与站之间用长横线连接，站名为站内链接。
-  const list = D.openStations(dir).stations;
+  // 站点链：列出方向中的全部站点（含暂缓开通/临时停运的过站不停站），
+  // 站与站之间用长横线连接，站名为站内链接；未载客站紧跟状态说明，
+  // 避免北京 22 号线东大桥、金台夕照这类站在详情里凭空消失。
+  // 注意：里程与路径规划仍走 openStations（过站不停的站不计入载客区间）。
+  const statusLabels: Record<string, string> = {
+    pending: '暂缓开通',
+    deferred: '暂缓开通',
+    closed: '临时停运'
+  };
+  const list = D.asArray(dir.station).filter((st: any) => st && st.name);
+  const pendingCount = list.filter((st: any) => statusLabels[st.status]).length;
+  // 方向起讫取实际载客的首末站：direction.start/end 可能包含暂缓开通（过站不停）的端点，
+  // 例如北京 22 号线数据写「东大桥 → 平谷」，但列车实际从红庙始发、到不了东大桥。
+  const operatingList = list.filter((st: any) => !statusLabels[st.status]);
+  const startName = (operatingList[0] || list[0] || {}).name || dir.start || '—';
+  const endName = (operatingList[operatingList.length - 1] || list[list.length - 1] || {}).name || dir.end || '—';
   const chain = UI.el('div', { class: 'station-chain' });
-  list.forEach((st, i) => {
+  list.forEach((st: any, i: number) => {
     if (i) chain.appendChild(document.createTextNode(' — '));
     chain.appendChild(UI.el('a', {
       href: '#/station?' + encodeURIComponent(JSON.stringify({ name: st.name })),
       text: st.name
     }));
+    // 未载客站用弱化橙色标注，与普通运营站区分
+    if (statusLabels[st.status]) {
+      chain.appendChild(UI.el('span', {
+        class: 'station-chain-status',
+        text: '（' + statusLabels[st.status] + '）'
+      }));
+    }
   });
   // 方向标签：环线/双向、快车、大站快车停靠数、未来开通/未来取消。
   const tags = UI.el('div', { style: { marginBottom: '8px' } });
@@ -49,6 +70,7 @@ function directionCard(ctx, id, dir, index) {
     UI.tile('车站数', list.length + ' 站'),
     UI.tile('方向里程', UI.fmtKm(D.lineLength(T.viewFor(ctx.data, ctx.state.future), id)))
   ];
+  if (pendingCount) tiles.push(UI.tile('暂缓开通', pendingCount + ' 站'));
   // 首末班：从 open_times 按线路取（原项目 DirectionInfo 顶部也展示）。
   const open = D.asArray(ctx.data.raw.open_times).find(o => o.line_id === id);
   if (open && (open.start_time || open.end_time)) {
@@ -72,7 +94,14 @@ function directionCard(ctx, id, dir, index) {
   }
   children.push(UI.el('div', { style: { marginTop: '12px' } }, chain));
 
-  return UI.card('方向 ' + (index + 1) + '：' + (dir.start || '—') + ' → ' + (dir.end || '—'), children);
+  // 数据端点本身暂缓开通时补一句说明，避免与上方实际起讫混淆
+  const pendingEnds = Array.from(new Set([list[0], list[list.length - 1]]
+    .filter((st: any) => st && statusLabels[st.status])
+    .map((st: any) => st.name)));
+  const note = pendingEnds.length
+    ? pendingEnds.join('、') + ' 暂缓开通（过站不停），列车实际起讫为 ' + startName + ' → ' + endName
+    : '';
+  return UI.card('方向 ' + (index + 1) + '：' + startName + ' → ' + endName, children, note);
 }
 
 /**

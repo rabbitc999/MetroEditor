@@ -171,6 +171,8 @@ input:focus, select:focus { border-color: var(--blue); }
 .segment:last-child { border-bottom: none; }
 .segment .bar { height: 10px; border-radius: 5px; margin: 8px 0; }
 .station-chain { color: var(--muted); font-size: 12px; line-height: 1.7; }
+/* 暂缓开通/临时停运站的站内说明，与站名链接区分 */
+.station-chain-status { color: #C96A1E; font-size: 11px; }
 
 /* ---------- 数据表格 ---------- */
 table { width: 100%; border-collapse: collapse; }

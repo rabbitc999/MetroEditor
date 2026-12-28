@@ -140,7 +140,7 @@ export interface DesktopBridge {
   deleteMap: (name: string) => Promise<boolean>;
   /** 保存地图 JSON 文本，返回实际保存的文件名 */
   saveMap: (name: string, text: string) => Promise<string>;
-  /** 读取持久化的键值存储（设置、收藏、历史等） */
+  /** 读取持久化的键值存储（设置、上次地图等） */
   readStore: (key: string) => Promise<unknown>;
   /** 写入持久化的键值存储，返回是否成功 */
   writeStore: (key: string, value: unknown) => Promise<boolean>;

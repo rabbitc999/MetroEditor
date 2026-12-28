@@ -3,13 +3,11 @@ import { UI } from '../ui';
 import { MetroData as D } from '../data';
 
 /**
- * 路线详情页模块：展示行程概览、分段乘坐明细与真实换乘时长，支持收藏/加入历史。
+ * 路线详情页模块：展示行程概览、分段乘坐明细与真实换乘时长。
  *
  * 页面 id：route；路由参数 params.index 指定 ctx.state.results 中的第几条路线（缺省 0）。
- * 数据：ctx.state.results（由查询页写入 / 收藏页还原）、ctx.data（换乘明细）；
- *       写入本地存储 `favorites`（收藏，上限 100 条）与 `history`（行程历史，上限 100 条）。
- * 交互：「在地图上查看」跳 map 并带 path 参数 →「收藏路线」按 path 生成 sig 去重后写入 →
- *       「加入历史」把起终点与耗时写入历史。
+ * 数据：ctx.state.results（由查询页写入）、ctx.data（换乘明细）；只读不写本地存储。
+ * 交互：「在地图上查看」跳 map 并带 path 参数。
  */
 
 
@@ -39,27 +37,7 @@ function render(content: HTMLElement, ctx: PageContext) {
       UI.tile('票价', '¥' + result.fare)
     ]),
     UI.el('div', { class: 'btn-row' }, [
-      UI.button('在地图上查看', () => ctx.go('map', { path: result.path })),
-      // 收藏路线：sig 用整条站点链拼接作为唯一标识，已存在则只提示不重复写入。
-      UI.button('收藏路线', async () => {
-        const list = await ctx.load('favorites', []);
-        const sig = result.path.join('>');
-        if (list.some(f => f.sig === sig)) return ctx.toast('已收藏');
-        list.unshift({ sig, start: result.path[0], end: result.path[result.path.length - 1],
-          minutes: result.minutes, fare: result.fare, path: result.path,
-          distance: result.distance, transfers: result.transfers,
-          segments: result.segments, at: Date.now() });
-        await ctx.save('favorites', list.slice(0, 100));
-        ctx.toast('已收藏');
-      }),
-      // 加入历史：只存起终点、耗时、换乘次数与时间戳，最新的排最前。
-      UI.button('加入历史', async () => {
-        const list = await ctx.load('history', []);
-        list.unshift({ start: result.path[0], end: result.path[result.path.length - 1],
-          minutes: result.minutes, transfers: result.transfers, at: Date.now() });
-        await ctx.save('history', list.slice(0, 100));
-        ctx.toast('已加入历史');
-      }, 'secondary')
+      UI.button('在地图上查看', () => ctx.go('map', { path: result.path }))
     ])
   ]);
   wrap.appendChild(head);

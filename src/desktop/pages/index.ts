@@ -3,19 +3,15 @@
  *
  * 每个页面模块都导出 `{ render(content, ctx) }`（见 PageModule）；
  * 宿主 app.ts 按路由 hash 的页面段从本表取模块并调用 render：
- *   - favorites / history / settings：本地记录类页面（读 ctx.load / ctx.save）
- *   - city / coverage / line / station：线网数据浏览与检索
- *   - query / route / commute：路线规划及其详情
+ *   - settings：本地设置页面（读 ctx.load / ctx.save）
+ *   - city / line / station：线网数据浏览与检索
+ *   - query / route：路线规划及其详情
  *   - map / maps / editor：地图展示、地图库与 iframe 线路编辑器
  * 本文件无自身数据与交互，不读写 ctx / 本地存储，仅作为页面 id → 渲染模块的静态映射。
  */
 
 import type { PageModule } from '../types';
 import city from './city';
-import commute from './commute';
-import coverage from './coverage';
-import favorites from './favorites';
-import history from './history';
 import line from './line';
 import map from './map';
 import maps from './maps';
@@ -26,6 +22,5 @@ import station from './station';
 import editor from './editor';
 
 export const Pages: Record<string, PageModule> = {
-  city, commute, coverage, favorites, history,
-  line, map, maps, query, route, settings, station, editor,
+  city, line, map, maps, query, route, settings, station, editor,
 } as unknown as Record<string, PageModule>;

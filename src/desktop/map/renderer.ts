@@ -37,7 +37,7 @@
  *     因此只用 JSDoc 标注便于阅读；如需强类型可先从 window 接口与 DTO 入手逐步迁移。
  *   · 风格约定：4 空格缩进、语句末尾不写分号、单引号与双引号混用沿袭原文件；请勿重排代码。
  *   · 历史线网（按年份回放）已移除，仅保留顶部占位变量与 historyMode 分支（恒 false）以兼容旧代码；
- *     历史行程（用户坐车记录）不在此文件。
+ *     历史行程（用户坐车记录）功能也已移除。
  *
  * 【章节导航】（按文件顺序）
  *   一、历史线网占位 / 禁用浏览器长按原生手势 / 工具函数（排序 & 亮度）
@@ -53,8 +53,8 @@
  */
 // ============================================================
 //  历史线网功能已移除：以下占位变量只为兼容地图渲染里残留的
-//  historyMode 分支（恒 false，永不进入），避免删除 history.js 后 ReferenceError。
-//  历史行程（用户坐车记录）不在此列，仍然保留。
+//  historyMode 分支（恒 false，永不进入），避免删除旧脚本后 ReferenceError。
+//  历史行程（用户坐车记录）功能同样已移除。
 // ============================================================
 let historyBase = null, historyCfg = null, historyMode = false;
 let historyCanonCache = null, historyDates = [], historyIndex = -1;
@@ -1267,23 +1267,34 @@ function drawMap(data) {
         });
         const isTransfer = uniqueGroupKeys.size > 1;
 
-        // 未开通站（现在模式）：优先看 stations[].lines[].status，
-        // 全部 pending/closed 才算未开通；换乘站只要有一条线开通就不置灰。
-        // 没有 lines 状态时退回方向里的 station[].status。未来模式下不置灰。
-        const lineStates = (info.lines || []).map(l => l.status).filter(Boolean);
-        const visibleKeys = dirKeys.filter(k => {
-            const di = rawDirections.find(x => x.key === k);
-            return di && di.visible;
-        });
-        const allDirsPending = visibleKeys.length > 0 && visibleKeys.every(k => {
-            const di = rawDirections.find(x => x.key === k);
+        // 未开通站（现在模式）：按当前时间轴可见线路判断，只有全部线路归属都是
+        // pending/deferred/closed 才置灰；换乘站只要有一条线正常载客就不置灰。
+        // 不能先把 stations[].lines[] 里没有 status 的正常归属 filter 掉，
+        // 否则北京 22 号线东大桥、金台夕照这类「在营换乘 + 某线暂缓」的站会被误置灰。
+        const visibleDirs = dirKeys
+            .map(k => rawDirections.find(x => x.key === k))
+            .filter(di => di && di.visible);
+        const visibleLineIds = new Set(visibleDirs.map(di => di.lineId));
+        // 方向 station[].status 是最权威的载客状态；同一线路多方向取「非暂缓」优先。
+        const statusByLine = new Map();
+        for (const di of visibleDirs) {
             const raw = di.dirObj && di.dirObj.station &&
                 di.dirObj.station.find(s => s.name === name);
-            return raw && raw.status === 'pending';
-        });
-        const unopenedNow = lineStates.length
-            ? lineStates.every(s => s === 'pending' || s === 'closed')
-            : allDirsPending;
+            const st = raw && raw.status;
+            const prev = statusByLine.get(di.lineId);
+            // 同一线路多方向：只要有一个方向正常载客，就不算未开通
+            if (!statusByLine.has(di.lineId) || (prev === 'pending' && st !== 'pending')) {
+                statusByLine.set(di.lineId, st || null);
+            }
+        }
+        // 方向数据缺失时才退回 stations[].lines[]，且同样只统计当前可见线路的全部归属
+        const lineStates = statusByLine.size
+            ? Array.from(statusByLine.values())
+            : (info.lines || [])
+                .filter(l => visibleLineIds.has(l.id))
+                .map(l => l.status || null);
+        const unopenedNow = lineStates.length > 0 &&
+            lineStates.every(s => s === 'pending' || s === 'deferred' || s === 'closed');
         const labelGray = historyMode
             ? !!historyStatusMap.get(name)
             : (!futureMode && unopenedNow);
@@ -2281,19 +2292,30 @@ function drawMap(data) {
         // （未来方向在现在模式隐藏、将撤销方向在未来模式隐藏）。
         // 例：广州 10 号线（未来）开通前，岗顶的提示只显示 3 号线；未来模式下
         // 3 号线支线撤销后，岗顶只显示 10 号线。
+        // 暂缓开通（过站不停）的线路单独放进 pending-container，不混进可乘线路标签，
+        // 例如北京 22 号线东大桥、金台夕照：正常线路照常显示，22 号线另标「暂缓开通」。
         const nameSet = new Map();
+        const pendingSet = new Map();
         d.dirKeys.forEach(k => {
             const dir = rawDirections.find(di => di.key === k);
-            if (dir && dir.visible && !nameSet.has(dir.displayName)) {
-                nameSet.set(dir.displayName, dir.color);
-            }
+            if (!dir || !dir.visible) return;
+            const raw = dir.dirObj && dir.dirObj.station &&
+                dir.dirObj.station.find(s => s.name === d.name);
+            const isPending = !historyMode && raw && raw.status === 'pending';
+            const target = isPending ? pendingSet : nameSet;
+            if (!target.has(dir.displayName)) target.set(dir.displayName, dir.color);
         });
         const sortedEntries = Array.from(nameSet.entries()).sort((a, b) => compareLineName(a[0], b[0]));
+        const pendingEntries = Array.from(pendingSet.entries()).sort((a, b) => compareLineName(a[0], b[0]));
 
         let cardsHtml = '';
         sortedEntries.forEach(([displayName, color]) => {
             const textColor = getContrastTextColor(color);
             cardsHtml += `<span class="line-tag" style="background-color:${color}; color:${textColor};">${displayName}</span>`;
+        });
+        let pendingHtml = '';
+        pendingEntries.forEach(([displayName]) => {
+            pendingHtml += `<span class="pending-tag">${displayName} 暂缓开通</span>`;
         });
 
         // 光标到浮窗的偏移放在 CSS 的 transform 里（scale 之后 translate），
@@ -2301,6 +2323,7 @@ function drawMap(data) {
         const tooltip = d3.select("#tooltip");
         tooltip.select(".station-name").text(d.name);
         tooltip.select(".line-tag-container").html(cardsHtml);
+        tooltip.select(".pending-container").html(pendingHtml);
 
         tooltip
             .style("opacity", 1)

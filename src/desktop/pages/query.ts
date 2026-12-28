@@ -6,9 +6,9 @@ import { MetroPlanner } from '../planner';
 /**
  * 路线查询页模块：起终点输入、策略与自定义权重、附近站点、结果卡片。
  *
- * 页面 id：query（无路由参数）；起终点初值取自 ctx.state.start / end（可由站点页或历史页回填）。
+ * 页面 id：query（无路由参数）；起终点初值取自 ctx.state.start / end（可由站点页回填）。
  * 数据：ctx.data.stationByName（校验、联想、附近搜索）；本地存储 `settings`（出发时刻、虚拟换乘方式、
- *       自定义权重）、`history`（最近查询快捷回填，最多取 6 条）。
+ *       自定义权重）。
  * 交互：查询时把结果写入 ctx.state.results，最多展示 3 条结果卡片；点击卡片带 index 跳 route 详情；
  *       附近站点支持单击填起点、右键/长按 550ms 填终点。
  */
@@ -147,7 +147,7 @@ function resultCard(ctx, result, index) {
 }
 
 /**
- * 渲染查询页：起终点表单、策略切换、自定义权重面板、附近站点、结果区与最近查询。
+ * 渲染查询页：起终点表单、策略切换、自定义权重面板、附近站点与结果区。
  * 页面内部通过固定 DOM id（qStart / qEnd / results / strategy）互相访问控件。
  * @param {HTMLElement} content 页面内容容器
  * @param {object} ctx 应用上下文
@@ -359,20 +359,6 @@ function render(content: HTMLElement, ctx: PageContext) {
     results.appendChild(UI.empty('填写起终点后查询'));
   }
   wrap.appendChild(UI.card('查询结果', [results]));
-
-  // ---------- 最近查询（异步读取 history，页面已卸载则放弃插入） ----------
-  // 只展示最近 6 条，点击仅回填起终点输入框，不自动触发查询。
-  ctx.load('history', []).then(history => {
-    if (!history.length || !document.body.contains(wrap)) return;
-    const box = UI.el('div', { class: 'btn-row' });
-    for (const item of history.slice(0, 6)) {
-      box.appendChild(UI.button(item.start + ' → ' + item.end, () => {
-        document.getElementById('qStart').value = item.start;
-        document.getElementById('qEnd').value = item.end;
-      }, 'secondary'));
-    }
-    wrap.appendChild(UI.card('最近查询', [box]));
-  });
 
   content.appendChild(wrap);
   // ---------- 绑定站名联想下拉 ----------

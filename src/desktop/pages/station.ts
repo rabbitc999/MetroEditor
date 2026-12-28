@@ -86,12 +86,23 @@ function renderDetail(content, ctx, name) {
     }
   }
 
+  // 暂缓开通（过站不停）/临时停运的线路单独标注：stations[].lines[] 里带 status，
+  // 但 stationDirections 会排除这些不载客方向，需在此补上「暂缓开通」说明
+  // （例：北京东大桥、金台夕照的 22 号线）。
+  const operatingLineIds = new Set(dirs.map(d => d.lineId));
+  const pendingLineIds = new Set(
+    (st.lines || [])
+      .filter((l: any) => l.status === 'pending' || l.status === 'deferred' || l.status === 'closed')
+      .map((l: any) => l.id)
+      .filter((id: string) => !operatingLineIds.has(id))
+  );
   const tagBox = UI.el('div', { style: { marginTop: '10px' } });
   for (const d of lineMap.values()) {
+    const pending = pendingLineIds.has(d.lineId);
     tagBox.appendChild(UI.el('span', {
-      class: 'tag',
-      style: { color: '#fff', background: d.color },
-      text: d.lineName
+      class: 'tag' + (pending ? ' warn' : ''),
+      style: pending ? null : { color: '#fff', background: d.color },
+      text: d.lineName + (pending ? '（暂缓开通）' : '')
     }));
   }
   if (!lineMap.size) tagBox.appendChild(UI.el('span', { class: 'muted small', text: '当前时间轴无停靠线路' }));
@@ -132,7 +143,13 @@ function renderDetail(content, ctx, name) {
 
   // ---------- 停靠方向列表 ----------
   if (dirs.length) {
-    const rows = dirs.map(d => UI.row(d.lineName, (d.dir.start || '—') + ' → ' + (d.dir.end || '—')));
+    // 按实际载客的首末站展示起讫，避免暂缓开通端点出现在方向里（如北京 22 号线东大桥）
+    const rows = dirs.map(d => {
+      const stops = D.asArray(d.dir.station).filter((s: any) => s && s.name && s.status !== 'pending');
+      const from = (stops[0] && stops[0].name) || d.dir.start || '—';
+      const to = (stops[stops.length - 1] && stops[stops.length - 1].name) || d.dir.end || '—';
+      return UI.row(d.lineName, from + ' → ' + to);
+    });
     wrap.appendChild(UI.card('停靠方向', rows));
   }
 

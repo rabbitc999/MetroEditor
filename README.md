@@ -76,7 +76,7 @@ npm run build:roadnet -- --merge-only
 
 ## 数据与隐私
 
-桌面窗口的项目、用户地图和收藏 / 历史等设置保存在 `%APPDATA%/MetroEditor/`；浏览器模式保存在 `data/projects/`。导出的 JSON 会弹系统另存为对话框。
+桌面窗口的项目、用户地图和设置保存在 `%APPDATA%/MetroEditor/`；浏览器模式保存在 `data/projects/`。导出的 JSON 会弹系统另存为对话框。
 
 联网只发生在线路编辑页加载 OSM 官方底图瓦片；线路地图使用随软件分发的本地 bbox 底图数据，建站、编辑、搜索、路线规划、保存都在本机完成。
 

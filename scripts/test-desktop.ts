@@ -109,6 +109,28 @@ check('广州火车站 G11/G14 暂缓且 G14 不载客至该站',
   && !toGzStation.segments.some((s: any) => s.lineId === 'G14' && s.stations.indexOf('广州火车站') >= 0),
   toGzStation ? toGzStation.segments.map((s: any) => s.lineId).join(' → ') : '不可达');
 
+// 暂缓开通站应在详情站点链中可见（如北京 22 号线东大桥、金台夕照），但规划仍不载客
+const bj22 = bj.raw.lines.B22.direction[0];
+const bj22Pending = ['东大桥', '金台夕照'];
+const bj22RawNames = (bj22.station || []).map((s: any) => s.name);
+const bj22OpenNames = D.openStations(bj22).stations.map((s: any) => s.name);
+check('北京 22 号线暂缓站保留在方向站表、不参与载客区间',
+  bj22Pending.every(n => bj22RawNames.includes(n) && !bj22OpenNames.includes(n)
+    && (bj22.station || []).some((s: any) => s.name === n && s.status === 'pending')),
+  '原始 ' + bj22RawNames.length + ' 站 / 载客 ' + bj22OpenNames.length + ' 站');
+const desktopSrcDir = path.join(ROOT, 'src', 'desktop');
+const linePageSrc = fs.readFileSync(path.join(desktopSrcDir, 'pages', 'line.ts'), 'utf8');
+const rendererSrc = fs.readFileSync(path.join(desktopSrcDir, 'map', 'renderer.ts'), 'utf8');
+check('线路详情站点链展示暂缓开通站并标注',
+  linePageSrc.includes('dir.station') && linePageSrc.includes('暂缓开通') && linePageSrc.includes('station-chain-status'));
+// 方向标题按实际载客起讫展示：北京 22 号线数据是「东大桥→平谷」，实际「红庙→平谷」
+check('方向标题不把暂缓站写成列车起讫',
+  bj22OpenNames[0] === '红庙' && bj22OpenNames[bj22OpenNames.length - 1] === '平谷'
+  && linePageSrc.includes('operatingList') && !linePageSrc.includes("'：' + (dir.start || '—') + ' → ' + (dir.end || '—')"));
+check('地图渲染区分暂缓线路且与在营换乘站不冲突',
+  rendererSrc.includes('pending-container') && rendererSrc.includes('pending-tag')
+  && !rendererSrc.includes('(info.lines || []).map(l => l.status).filter(Boolean)'));
+
 const srcDir = path.join(ROOT, 'src', 'desktop');
 for (const entry of ['index.html', 'editor.html', 'map.html']) {
   check('入口存在 ' + entry, fs.existsSync(path.join(ROOT, entry)));
@@ -124,6 +146,18 @@ check('编辑器与宿主保存消息协议一致',
   editorPageSrc.indexOf("'metro-editor:save'") >= 0 && editorPageSrc.indexOf("'metro-editor:markSaved'") >= 0
   && embedBridgeSrc.indexOf("'metro-editor:save'") >= 0 && embedBridgeSrc.indexOf("'metro-editor:markSaved'") >= 0);
 check('不含内部 JS 源码', !fs.existsSync(path.join(srcDir, 'main.js')) && !fs.existsSync(path.join(ROOT, 'main.js')));
+
+// 通勤距离、覆盖预览、历史行程、收藏路线已删除：页面文件、导航与相关入口均不应残留
+const removedPages = ['commute', 'coverage', 'history', 'favorites'];
+const pagesIndexSrc = fs.readFileSync(path.join(srcDir, 'pages', 'index.ts'), 'utf8');
+const routePageSrc = fs.readFileSync(path.join(srcDir, 'pages', 'route.ts'), 'utf8');
+const queryPageSrc = fs.readFileSync(path.join(srcDir, 'pages', 'query.ts'), 'utf8');
+const settingsPageSrc = fs.readFileSync(path.join(srcDir, 'pages', 'settings.ts'), 'utf8');
+check('已移除通勤/覆盖预览/历史行程/收藏路线功能',
+  removedPages.every(id => !fs.existsSync(path.join(srcDir, 'pages', id + '.ts')))
+  && removedPages.every(id => !appSrc.includes("id: '" + id + "'") && !pagesIndexSrc.includes("'" + id + "'"))
+  && !routePageSrc.includes('收藏路线') && !routePageSrc.includes('加入历史')
+  && !queryPageSrc.includes('最近查询') && !settingsPageSrc.includes('清空历史'));
 
 // ---------- 时间轴线路分类、方向与规则数据 ----------
 const nowIds = D.visibleLineIds(bj, false);

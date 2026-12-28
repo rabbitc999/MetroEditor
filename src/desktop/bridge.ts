@@ -7,7 +7,7 @@
  * 依赖：./types 中的 DesktopBridge / MapMeta 契约；服务端接口由内置 HTTP 服务提供。
  * 约定：
  * - listMaps / readMap / importMap / deleteMap / saveMap 对应地图库读写；
- * - readStore / writeStore 对应键值存储（设置、收藏、历史等）；
+ * - readStore / writeStore 对应键值存储（设置、上次地图等）；
  * - confirmSave / confirm 退化为 window.confirm，importMap 退化为 window.prompt 输入文件名与 JSON。
  */
 
