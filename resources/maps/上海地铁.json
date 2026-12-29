@@ -3,7 +3,7 @@
  "author": "小兔糖糖_OvO",
  "version": "V1.0",
  "create_date": "",
- "update_date": "2026-12-03",
+ "update_date": "2026-12-29",
  "other_cities": [
   "苏州"
  ],
@@ -3745,12 +3745,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -4442,12 +4444,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -6421,12 +6425,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -11760,12 +11766,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -12992,12 +13000,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -17802,12 +17812,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -20902,12 +20914,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -25917,12 +25931,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -26196,12 +26212,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "link": [
@@ -32498,12 +32516,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "accessibility": {
@@ -32601,12 +32621,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -32651,12 +32673,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -32676,12 +32700,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -32701,12 +32727,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -32776,12 +32804,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -32926,12 +32956,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33001,12 +33033,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33088,6 +33122,18 @@
    "otherNames": [],
    "lines": [
     {
+     "id": "S18",
+     "start": "航头",
+     "end": "康文路",
+     "status": "pending"
+    },
+    {
+     "id": "S18",
+     "start": "康文路",
+     "end": "航头",
+     "status": "pending"
+    },
+    {
      "id": "S19",
      "start": "虹建路",
      "end": "上海宝山站"
@@ -33099,6 +33145,10 @@
     }
    ],
    "platform_coords": {
+    "S18": [
+     121.460879,
+     31.351525
+    ],
     "S19": [
      121.460879,
      31.351525
@@ -33340,12 +33390,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33365,12 +33417,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33440,12 +33494,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33540,12 +33596,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33590,12 +33648,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33665,12 +33725,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33690,12 +33752,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -33915,12 +33979,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -34140,12 +34206,14 @@
     {
      "id": "S22",
      "start": "金吉路",
-     "end": "裕安"
+     "end": "裕安",
+     "status": "pending"
     },
     {
      "id": "S22",
      "start": "裕安",
-     "end": "金吉路"
+     "end": "金吉路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -34215,12 +34283,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -34240,12 +34310,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -34290,12 +34362,14 @@
     {
      "id": "S21",
      "start": "东靖路",
-     "end": "金闻路"
+     "end": "金闻路",
+     "status": "pending"
     },
     {
      "id": "S21",
      "start": "金闻路",
-     "end": "东靖路"
+     "end": "东靖路",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -126146,9 +126220,16 @@
       },
       {
        "name": "长江西路",
-       "next": 2.974,
+       "next": 1.311,
        "dwell_time": null,
        "city": "上海"
+      },
+      {
+       "name": "江杨南路",
+       "next": 1.663,
+       "dwell_time": null,
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "爱辉路",
@@ -126198,9 +126279,16 @@
       },
       {
        "name": "爱辉路",
-       "next": 2.974,
+       "next": 1.663,
        "dwell_time": null,
        "city": "上海"
+      },
+      {
+       "name": "江杨南路",
+       "next": 1.311,
+       "dwell_time": null,
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "长江西路",
@@ -130702,8 +130790,15 @@
      {
       "track": "T1",
       "from": "长江西路",
-      "to": "爱辉路",
+      "to": "江杨南路",
       "from_km": 5.8971,
+      "to_km": 4.5863
+     },
+     {
+      "track": "T1",
+      "from": "江杨南路",
+      "to": "爱辉路",
+      "from_km": 4.5863,
       "to_km": 2.9232
      },
      {
@@ -130737,8 +130832,15 @@
      {
       "track": "T1",
       "from": "爱辉路",
-      "to": "长江西路",
+      "to": "江杨南路",
       "from_km": 2.9232,
+      "to_km": 4.5863
+     },
+     {
+      "track": "T1",
+      "from": "江杨南路",
+      "to": "长江西路",
+      "from_km": 4.5863,
       "to_km": 5.8971
      },
      {
@@ -152786,49 +152888,57 @@
        "name": "金吉路",
        "next": 1.776,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "申江路",
        "next": 1.31,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "高宝路",
        "next": 4.745,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "凌空北路",
        "next": 11.943,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "长兴岛",
        "next": 13.14,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "陈家镇",
        "next": 6.436,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "东滩",
        "next": 2.95,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "裕安",
        "next": null,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       }
      ],
      "routings": [],
@@ -152850,49 +152960,57 @@
        "name": "裕安",
        "next": 2.95,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "东滩",
        "next": 6.436,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "陈家镇",
        "next": 13.14,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "长兴岛",
        "next": 11.943,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "凌空北路",
        "next": 4.745,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "高宝路",
        "next": 1.31,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "申江路",
        "next": 1.776,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "金吉路",
        "next": null,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       }
      ],
      "routings": [],
@@ -154936,127 +155054,148 @@
        "name": "东靖路",
        "next": 2.471,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "杨高北路",
        "next": 0.939,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "佳林路",
        "next": 1.556,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "金桥",
        "next": 1.269,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "云桥路",
        "next": 0.83,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "浦东足球场",
        "next": 2.316,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "龙东大道",
        "next": 1.14,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "广兰路",
        "next": 1.339,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "古桐南路",
        "next": 0.912,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "张衡路",
        "next": 0.915,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "学林路",
        "next": 1.083,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "博宇路",
        "next": 1.036,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "康南路",
        "next": 2.202,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "康桥东",
        "next": 1.589,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "申江南路",
        "next": 4.102,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "迪士尼",
        "next": 1.55,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "唐黄路",
        "next": 2.722,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "川沙路",
        "next": 5.383,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "施新路",
        "next": 2.087,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "闻居路",
        "next": 2.089,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "金闻路",
        "next": null,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       }
      ],
      "routings": [],
@@ -155078,127 +155217,148 @@
        "name": "金闻路",
        "next": 2.089,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "闻居路",
        "next": 2.087,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "施新路",
        "next": 5.383,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "川沙路",
        "next": 2.722,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "唐黄路",
        "next": 1.55,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "迪士尼",
        "next": 4.102,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "申江南路",
        "next": 1.589,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "康桥东",
        "next": 2.202,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "康南路",
        "next": 1.036,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "博宇路",
        "next": 1.083,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "学林路",
        "next": 0.915,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "张衡路",
        "next": 0.912,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "古桐南路",
        "next": 1.339,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "广兰路",
        "next": 1.14,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "龙东大道",
        "next": 2.316,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "浦东足球场",
        "next": 0.83,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "云桥路",
        "next": 1.269,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "金桥",
        "next": 1.556,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "佳林路",
        "next": 0.939,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "杨高北路",
        "next": 2.471,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       },
       {
        "name": "东靖路",
        "next": null,
        "dwell_time": null,
-       "city": "上海"
+       "city": "上海",
+       "status": "pending"
       }
      ],
      "routings": [],

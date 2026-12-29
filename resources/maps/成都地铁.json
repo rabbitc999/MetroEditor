@@ -3,7 +3,7 @@
  "author": "小兔糖糖_OvO",
  "version": "V1.0",
  "create_date": "",
- "update_date": "2026-12-05",
+ "update_date": "2026-12-29",
  "other_cities": [
   "资阳"
  ],
@@ -2007,6 +2007,34 @@
     "CD19": [
      103.841617,
      30.689772
+    ]
+   }
+  },
+  {
+   "name": "分水",
+   "lon": 104.177918,
+   "lat": 30.613396,
+   "city": "成都",
+   "otherNames": [],
+   "lines": [
+    {
+     "id": "CD30",
+     "start": "双流机场2航站楼东",
+     "end": "龙泉驿火车站南",
+     "status": "pending"
+    },
+    {
+     "id": "CD30",
+     "start": "龙泉驿火车站南",
+     "end": "双流机场2航站楼东",
+     "status": "pending"
+    }
+   ],
+   "link": [],
+   "platform_coords": {
+    "CD30": [
+     104.177918,
+     30.613396
     ]
    }
   },
@@ -6947,6 +6975,34 @@
     "CD30": [
      104.164759,
      30.614917
+    ]
+   }
+  },
+  {
+   "name": "玉虹路",
+   "lon": 104.187267,
+   "lat": 30.605244,
+   "city": "成都",
+   "otherNames": [],
+   "lines": [
+    {
+     "id": "CD30",
+     "start": "双流机场2航站楼东",
+     "end": "龙泉驿火车站南",
+     "status": "pending"
+    },
+    {
+     "id": "CD30",
+     "start": "龙泉驿火车站南",
+     "end": "双流机场2航站楼东",
+     "status": "pending"
+    }
+   ],
+   "link": [],
+   "platform_coords": {
+    "CD30": [
+     104.187267,
+     30.605244
     ]
    }
   },
@@ -54717,9 +54773,23 @@
       },
       {
        "name": "玉石",
-       "next": 3.532,
+       "next": 1.177,
        "dwell_time": null,
        "city": "成都"
+      },
+      {
+       "name": "分水",
+       "next": 1.177,
+       "dwell_time": null,
+       "city": "成都",
+       "status": "pending"
+      },
+      {
+       "name": "玉虹路",
+       "next": 1.178,
+       "dwell_time": null,
+       "city": "成都",
+       "status": "pending"
       },
       {
        "name": "龙泉驿火车站南",
@@ -54746,9 +54816,23 @@
      "station": [
       {
        "name": "龙泉驿火车站南",
-       "next": 3.532,
+       "next": 1.178,
        "dwell_time": null,
        "city": "成都"
+      },
+      {
+       "name": "玉虹路",
+       "next": 1.177,
+       "dwell_time": null,
+       "city": "成都",
+       "status": "pending"
+      },
+      {
+       "name": "分水",
+       "next": 1.177,
+       "dwell_time": null,
+       "city": "成都",
+       "status": "pending"
       },
       {
        "name": "玉石",
@@ -56608,15 +56692,43 @@
      {
       "track": "T1",
       "from": "玉石",
-      "to": "龙泉驿火车站南",
+      "to": "分水",
       "from_km": 23.2005,
+      "to_km": 24.4895
+     },
+     {
+      "track": "T1",
+      "from": "分水",
+      "to": "玉虹路",
+      "from_km": 24.4895,
+      "to_km": 25.7784
+     },
+     {
+      "track": "T1",
+      "from": "玉虹路",
+      "to": "龙泉驿火车站南",
+      "from_km": 25.7784,
       "to_km": 27.0674
      },
      {
       "track": "T1",
       "from": "龙泉驿火车站南",
-      "to": "玉石",
+      "to": "玉虹路",
       "from_km": 27.0674,
+      "to_km": 25.7784
+     },
+     {
+      "track": "T1",
+      "from": "玉虹路",
+      "to": "分水",
+      "from_km": 25.7784,
+      "to_km": 24.4895
+     },
+     {
+      "track": "T1",
+      "from": "分水",
+      "to": "玉石",
+      "from_km": 24.4895,
       "to_km": 23.2005
      },
      {

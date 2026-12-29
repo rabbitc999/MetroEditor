@@ -3,7 +3,7 @@
  "author": "匿名",
  "version": "V1.0",
  "create_date": "",
- "update_date": "2026-12-02",
+ "update_date": "2026-12-29",
  "other_cities": [],
  "operation_params": {
   "inner_transfer_time": 300,
@@ -1643,12 +1643,14 @@
     {
      "id": "L7",
      "start": "翡翠公园",
-     "end": "合肥四中"
+     "end": "合肥四中",
+     "status": "pending"
     },
     {
      "id": "L7",
      "start": "合肥四中",
-     "end": "翡翠公园"
+     "end": "翡翠公园",
+     "status": "pending"
     }
    ]
   },
@@ -3363,12 +3365,14 @@
     {
      "id": "L6",
      "start": "龙塘",
-     "end": "青龙岗"
+     "end": "青龙岗",
+     "status": "pending"
     },
     {
      "id": "L6",
      "start": "青龙岗",
-     "end": "龙塘"
+     "end": "龙塘",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -4783,12 +4787,14 @@
     {
      "id": "L7",
      "start": "翡翠公园",
-     "end": "合肥四中"
+     "end": "合肥四中",
+     "status": "pending"
     },
     {
      "id": "L7",
      "start": "合肥四中",
-     "end": "翡翠公园"
+     "end": "翡翠公园",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -5344,12 +5350,14 @@
     {
      "id": "S1",
      "start": "炎刘",
-     "end": "五里墩"
+     "end": "五里墩",
+     "status": "pending"
     },
     {
      "id": "S1",
      "start": "五里墩",
-     "end": "炎刘"
+     "end": "炎刘",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -5371,12 +5379,14 @@
     {
      "id": "S1",
      "start": "炎刘",
-     "end": "五里墩"
+     "end": "五里墩",
+     "status": "pending"
     },
     {
      "id": "S1",
      "start": "五里墩",
-     "end": "炎刘"
+     "end": "炎刘",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -5396,12 +5406,14 @@
     {
      "id": "S1",
      "start": "炎刘",
-     "end": "五里墩"
+     "end": "五里墩",
+     "status": "pending"
     },
     {
      "id": "S1",
      "start": "五里墩",
-     "end": "炎刘"
+     "end": "炎刘",
+     "status": "pending"
     }
    ],
    "platform_coords": {
@@ -18595,7 +18607,8 @@
        "name": "市博物馆",
        "city": "合肥",
        "next": 1.141,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "市儿童医院",
@@ -18816,7 +18829,8 @@
        "name": "市博物馆",
        "city": "合肥",
        "next": 1.167,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "钢红",
@@ -20805,13 +20819,15 @@
        "name": "义城",
        "city": "合肥",
        "next": 0.991,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "合肥四中",
        "city": "合肥",
        "next": null,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       }
      ],
      "routings": []
@@ -20828,13 +20844,15 @@
        "name": "合肥四中",
        "city": "合肥",
        "next": 0.991,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "义城",
        "city": "合肥",
        "next": 1.383,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "省文化和非遗馆",
@@ -22160,19 +22178,22 @@
        "name": "炎刘",
        "city": "合肥",
        "next": 4.262,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "经开区",
        "city": "合肥",
        "next": 8.61,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "新桥1号航站楼",
        "city": "合肥",
        "next": 0.861,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "新桥2号航站楼",
@@ -22331,19 +22352,22 @@
        "name": "新桥1号航站楼",
        "city": "合肥",
        "next": 8.61,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "经开区",
        "city": "合肥",
        "next": 4.262,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       },
       {
        "name": "炎刘",
        "city": "合肥",
        "next": null,
-       "dwell_time": null
+       "dwell_time": null,
+       "status": "pending"
       }
      ],
      "routings": [],
